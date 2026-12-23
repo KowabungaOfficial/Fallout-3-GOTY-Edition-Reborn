@@ -25,7 +25,7 @@ Features
 
 - **Vulkan (DXVK):** on by default, with a switch back to DirectX 9, which is also used on its own when there is no Vulkan 1.3 driver.
 - **Resolution and view:** any resolution, ultrawide and super ultrawide without stretching, the HUD at the screen's edges or in the middle. Fullscreen, borderless window or windowed, render scale from 50 to 200%.
-- **Frame rate:** the engine is given the real frame time and makes one physics step per frame. Walking is as fast at 230 fps as at 60, jumps are the same height within 8% from 30 to 450 fps. See [240 fps](#240-fps).
+- **Frame rate:** the engine is given the real frame time and makes one physics step per frame. Walking is as fast at 230 fps as at 60, jumps are the same height within 8% from 30 to 450 fps.
 - **Anti-aliasing:** TAA (the default), Temporal SMAA, SMAA (Low to Ultra), FXAA, all drawn before the HUD, or the MSAA the launcher had (2x, 4x, 8x, with its options for transparency and water). TAA follows the camera, people with their heads and hair, moving objects, the weapon, grass and leaves, and has a sharpness setting.
 - **Shadows:** up to 4096, smoother edges, further and for more people. On Radeon cards they get the 32-bit shadow map the engine gave to GeForce cards only.
 - **Ambient occlusion**, new to this game, and sun rays (off as it comes).
@@ -41,24 +41,6 @@ Features
 - **Saved games:** each of the player's shots took a list of everyone who had seen him into the save. The lists stay empty now, and old saves lose theirs when they are loaded.
 - **Mistakes in the game's data:** four weapons that never made a critical hit though they have damage for one (BB Gun, Rolling Pin, Fawkes' Gatling Laser, the sentry bots' laser), Mentats with flavors that never made addicted, and damage of the wrong kind (Nuka-Grenade, turrets' lasers, The Shocker). In memory only: no plugin, no file is changed.
 - **Fixes:** stutter from the engine's clock, timers that held it back at about 170 fps, crashes on processors with many cores and between its threads, the hang when quitting, no Equip and Drop in the Pip-Boy for a controller that came later, uneven menu cursor, mouse acceleration, quiet radios and museum voices, clicks on another screen that sent the game to the background, room for 2048 open files instead of 512 (many plugins), title cards skipped (option). The voices are decoded by the current Vorbis library, music and radio by Windows' own MP3 decoder whatever codec packs are installed, and Intel graphics are shown to the game as a card it knows (made after the usual fix, not tested on Intel graphics).
-
-
-240 fps
--------
-
-Settings, Graphics: V-Sync off, and Frame Rate Limit at 240 or None.
-
-Measured on a Radeon RX 9070 XT at 3840x2160 with every setting as it comes and Vulkan, the average of one full turn on the spot:
-
-| Where | fps |
-| --- | --- |
-| 15 interiors, add-ons included | 284 to 507 |
-| Megaton, Paradise Falls, two places in the D.C. ruins, Adams Air Force Base | 277 to 361 |
-| 8 places in the open Wasteland | 200 to 306, three of them over 240 |
-| Point Lookout | 202 |
-
-Under 240 are water close by, which needs the world drawn twice, and the widest views. DirectX 9 made 207 to 382 in the six places it was measured in. Render Scale at 90% gave the slowest place a sixth more (measured with version 1.01).
-
 
 Where the options are
 -------
