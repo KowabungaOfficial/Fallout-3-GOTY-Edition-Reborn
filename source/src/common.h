@@ -17,7 +17,7 @@
 #include <vector>
 
 #define F3R_NAME    "Fallout 3 GOTY Edition Reborn"
-#define F3R_VERSION "1.04"
+#define F3R_VERSION "1.05"
 
 // ---------------------------------------------------------------- logging
 void Log(const char* fmt, ...);
@@ -103,7 +103,7 @@ struct Settings {
     int   fixLight    = 1;     // sunlight from where the sun is, shine on the first-person weapon, its muzzle flash on the hands
     int   fixSaves    = 1;     // saved games without the lists nobody reads
     int   fixFlicker  = 1;     // Vulkan: the depth of the scene in floats, turned round: exact far away
-    int   fixData     = 1;     // wrong values in the game's data (fixes.cpp)
+    int   fixData     = 1;     // mistakes in the game's data (fixes.cpp, records.cpp)
     int   fixZip      = 1;     // a present-day decompressor
     int   fixCrashes  = 1;     // the engine settings that keep it stable on today's processors
     // debugging ([Debug] in the ini)
@@ -156,7 +156,7 @@ struct Cam { float vp[16]; float view[16]; float proj[16]; float pos[3], org[3];
 extern Cam g_cam;                // this frame's world camera, without TAA's offset
 bool MenuModeNow();              // a menu is up (the world stands still)
 void NativeMenuInstall();        // the pages in the game's Settings
-void SavePath(const char* name, char* out); void SavesInstall();             // autosave copies
+void RecordsReport(FILE* f, bool all); void RecordsClose(); void SavePath(const char* name, char* out); void SavesInstall();             // autosave copies
 // Controller buttons (input.cpp): the ten buttons that can be given other jobs, in the order A, B, X, Y, LB, RB, LT,
 // RT, L3, R3. PadMap(out): for each of the game's buttons, the pad's button that does its job now (Swap A and B
 // included). PadMapSet(game, pad): gives the game's button to that pad button (the button that had it takes the old one).

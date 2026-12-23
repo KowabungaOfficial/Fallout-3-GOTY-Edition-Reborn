@@ -8,6 +8,7 @@
 #include <tlhelp32.h>
 #include <sstream>
 #include <algorithm>
+static std::wstring Wide(const std::string& s) { return std::wstring(s.begin(), s.end()); }
 #include <math.h>
 #include <deque>
 #include <map>
@@ -185,6 +186,38 @@ static int Dik(const std::string& k) {
 // ------------------------------------------------------------------ on the game's own thread
 static std::deque<std::string> s_console; static CRITICAL_SECTION s_cs; static bool s_csOk = false;
 bool ConsoleRun(const char* line);                      // engine.cpp
+// Questions to the game's own functions, asked on its own thread:
+// talk <topic> <speaker> [listener] [times]: which answers it picks (0x564650); ask <answer> <speaker> [listener]: do the conditions hold (0x5ADE90);
+// tell <console command>: the command and what the console says to it;
+// perk <perk> <owner> <weapon> <target>: does each effect of the perk count (BGSEntryPointPerkEntry's first function)
+static std::string s_answer; static volatile bool s_answered = false; static bool s_listen = false; static std::string s_heard;
+static int __cdecl Hk_Print(const char* fmt, ...) { if (!s_listen) return 0; char b[1000]; va_list a; va_start(a, fmt); vsnprintf(b, sizeof b, fmt, a); va_end(a); s_heard += "  | "; s_heard += b; s_heard += "\n"; return 0; }
+static void ConsoleSay(const std::string& l) {      // what the console would show comes back as text
+    static bool hooked = false; static void* o = nullptr; if (!hooked) { hooked = true; GameCodeHook((void*)0x6195d0, (void*)&Hk_Print, &o, "the console's text"); }
+    uint8_t* tls = (*(uint8_t***)(__readfsdword(0x18) + 0x2c))[*(uint32_t*)0x1179af4]; const uint8_t was = tls[0x250]; s_heard.clear(); s_listen = true; tls[0x250] = 1; ConsoleRun(l.c_str()); tls[0x250] = was; s_listen = false;
+}
+static std::string AskGame(const std::string& q) {
+    if (q.compare(0, 4, "tell") == 0) { ConsoleSay(q.substr(5)); return "\n" + s_heard; }
+    std::istringstream is(q); std::string c, a, b, d, e; is >> c >> a >> b >> d >> e; char t[200]; std::string r;
+    auto form = [](const std::string& x) { return x.empty() ? (uint8_t*)nullptr : ((uint8_t* (__cdecl*)(uint32_t))0x455190)(strtoul(x.c_str(), nullptr, 16)); };
+    uint8_t *A = form(a), *B = form(b), *D = form(d.empty() ? "14" : d); if (!A || !B || !D) return "no such thing: " + std::string(!A ? a : !B ? b : d);
+    if (c == "talk") {
+        std::vector<std::pair<uint32_t, int>> seen; int n = e.empty() ? 1 : atoi(e.c_str());
+        for (int i = 0; i < n; ++i) { uint8_t x = 0; uint8_t* f = ((uint8_t* (__cdecl*)(uint8_t*, uint8_t*, uint8_t*, uint8_t*, int, int, int))0x564650)(A, &x, B, D, 0, 0, 0);
+            const uint32_t id = f ? *(uint32_t*)(f + 0xc) : 0; bool old = false; for (auto& s : seen) if (s.first == id) { ++s.second; old = true; } if (!old) seen.push_back({id, 1}); }
+        for (auto& s : seen) { snprintf(t, 200, "%08X x%d  ", s.first, s.second); r += t; } return r;
+    }
+    if (c == "ask") { uint8_t x = 0; const bool ok = ((uint8_t (__thiscall*)(void*, void*, void*, uint8_t*, int))0x5ade90)(A + 0x18, B, D, &x, 0) != 0; return ok ? "yes" : "no"; }
+    if (c == "perk") {      // here: a perk, b owner, d weapon, e target
+        uint8_t* T = form(e); if (!T) return "no target"; void* args[3] = {B, D, T};
+        for (int o = 0x18; o < 0x90; o += 4) { uint32_t v[2]; if (!ReadMem((uint32_t)(uintptr_t)A + o, v, 8) || !v[0]) continue; uint32_t vt = 0; if (!ReadMem(v[0], &vt, 4) || vt != 0xde1d74) continue;
+            for (uint32_t* n = (uint32_t*)(A + o); n && n[0]; n = (uint32_t*)n[1]) { uint8_t* en = (uint8_t*)n[0]; if (*(uint32_t*)en != 0xde1d74) continue;
+                const bool ok = en[10] == 3 && ((uint8_t (__thiscall*)(void*, uint32_t, void**))0x5464c0)(en, 3, args) != 0; snprintf(t, 200, "effect %d (point %d, %d parts): %s  ", (int)en[4], (int)en[8], (int)en[10], ok ? "counts" : "does not count"); r += t; }
+            return r; }
+        return "no effects found";
+    }
+    return "?";
+}
 static volatile float s_turnZ = 0, s_turnX = 0, s_walk = 0;
 static void TurnTick() {       // debug: the player turns (degrees a second) and walks (units a second) by himself
     extern float g_dt; uint8_t* p = *(uint8_t**)0x107a104; if (!p || (s_turnZ == 0 && s_turnX == 0 && s_walk == 0)) return;
@@ -194,6 +227,7 @@ void RemoteGameTick() {
     TurnTick();
     if (!s_csOk) return;
     EnterCriticalSection(&s_cs); std::string l; if (!s_console.empty()) { l = s_console.front(); s_console.pop_front(); } LeaveCriticalSection(&s_cs);
+    if (!l.empty() && l[0] == '@') { s_answer = AskGame(l.substr(1)); MemoryBarrier(); s_answered = true; return; }
     if (!l.empty()) Log("Console: %s -> %d", l.c_str(), ConsoleRun(l.c_str()));
 }
 static void Shot(FILE* f, int kind) { InterlockedExchange(&g_shotWanted, kind); for (int i = 0; i < 100 && g_shotWanted; ++i) Sleep(50); fprintf(f, g_shotWanted ? "no frame\n" : "saved\n"); }
@@ -203,7 +237,14 @@ static void Run(FILE* f, const std::string& line) {
     std::istringstream is(line); std::string c; is >> c;
     if (c.empty()) return;
     fprintf(f, "> %s\n", line.c_str());
-    if (c == "quit") { fclose(f); Log("Debug remote: quit"); std::string a; is >> a; if (a == "clean") { DeleteFileW((g_modDir + L"out.txt").c_str()); DeleteFileW((g_modDir + L"test.ini").c_str()); } TerminateProcess(GetCurrentProcess(), 0); }
+    if (c == "quit") { fclose(f); Log("Debug remote: quit"); std::string a; is >> a; if (a == "clean") { RecordsClose(); DeleteFileW((g_modDir + L"out.txt").c_str()); DeleteFileW((g_modDir + L"test.ini").c_str()); } TerminateProcess(GetCurrentProcess(), 0); }
+    else if (c == "records") { std::string w; is >> w; RecordsReport(f, w == "all"); }
+    else if (c == "part") {      // part <file under the game's folder, spaces as *> <offset> <bytes> <name>: a piece of a big file
+        std::string n, to; long long at = 0, len = 0; is >> n >> at >> len >> to; for (char& x : n) if (x == '*') x = ' ';
+        FILE* a = _wfopen((g_gameDir + Wide(n)).c_str(), L"rb"); FILE* b = _wfopen((g_modDir + Wide(to)).c_str(), L"wb"); long long done = 0;
+        if (a && b) { _fseeki64(a, at, SEEK_SET); std::vector<char> t(1 << 20); while (done < len) { const size_t k = fread(t.data(), 1, (size_t)std::min<long long>(len - done, (long long)t.size()), a); if (!k) break; fwrite(t.data(), 1, k, b); done += k; } }
+        fprintf(f, "%lld bytes%s\n", done, a && b ? "" : ", cannot open"); if (a) fclose(a); if (b) fclose(b);
+    }
     else if (c == "update") {   // a new build from Fallout3Reborn\new.dll, then the game starts again
         std::wstring nw = g_modDir + L"new.dll", cur = g_gameDir + L"d3d9.dll", old = g_modDir + L"old.dll";
         DeleteFileW(old.c_str());
@@ -212,6 +253,7 @@ static void Run(FILE* f, const std::string& line) {
         fprintf(f, ok ? "updated\n" : "update failed %lu\n", GetLastError());
         if (ok) { fflush(f); RestartGame(); }
     }
+    else if (c == "talk" || c == "ask" || c == "perk" || c == "tell") { s_answered = false; EnterCriticalSection(&s_cs); s_console.push_back("@" + line); LeaveCriticalSection(&s_cs); for (int i = 0; i < 300 && !s_answered; ++i) Sleep(10); fprintf(f, "  %s\n", s_answered ? s_answer.c_str() : "no answer"); }
     else if (c == "restart") RestartGame();
     else if (c == "fixes") { void FixesReport(FILE*); FixesReport(f); }
     else if (c == "oldzlib") { extern int g_oldZlib; is >> g_oldZlib; }
@@ -408,7 +450,7 @@ static DWORD WINAPI Thread(LPVOID) {
         DeleteFileW(cmd.c_str());
         FILE* f = _wfopen(out.c_str(), L"wb"); if (!f) continue;
         std::istringstream is(t); std::string l;
-        while (std::getline(is, l)) { while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back(); Run(f, l); fflush(f); }
+        while (std::getline(is, l)) { while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back(); if (DeleteFileW((g_modDir + L"stop.txt").c_str())) { fprintf(f, "stopped\n"); break; } Run(f, l); fflush(f); }
         fprintf(f, "done\n"); fclose(f);
     }
 }

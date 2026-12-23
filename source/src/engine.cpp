@@ -399,7 +399,7 @@ static void __fastcall Hk_ReflectA(void* w, void*, void* cam) { if (!WaterHidden
 static void __fastcall Hk_ReflectB(void* w, void*, void* cam) { if (!WaterHidden()) ((void (__thiscall*)(void*, void*))0x497d30)(w, cam); }
 bool WaterCopyHidden();
 static void __fastcall Hk_WaterCopy(void* fx, void*, uint32_t what, void* r, void* from, void* to, uint32_t a, uint32_t b) { if (!WaterCopyHidden()) ((void (__thiscall*)(void*, uint32_t, void*, void*, void*, uint32_t, uint32_t))0xb1d860)(fx, what, r, from, to, a, b); }
-void DiagInstall(); void WindowInstall(); void InputInstall(); void SoundInstall(); void AuditInstall(); void BlurInstall(); void FixesInstall(); void FixesFrame(); void FixHandLights();
+void DiagInstall(); void WindowInstall(); void InputInstall(); void SoundInstall(); void AuditInstall(); void BlurInstall(); void FixesInstall(); void FixesFrame(); void FixHandLights(); void RecordsInstall();
 static DWORD s_early = 0;
 void EngineEarly() { s_early = WriteCall(0x6ee5ba, 0x48fee0, (void*)&Hk_LauncherCheck, "Start-up"); }
 void EngineInstall() {
@@ -429,7 +429,7 @@ void EngineInstall() {
     GameCodeHook((void*)0x6ecba0, (void*)&Hk_World, (void**)&o_World, "the world's picture");
     if (g_cfg.fixCrashes) WriteCall(0x6eed57, 0x61aef0, (void*)&Hk_Quit, "Quitting");
     WriteCall(0x6ed87f, 0x6192a0, (void*)&Hk_Interface, "Before the HUD");
-    DiagInstall(); WindowInstall(); InputInstall(); SoundInstall(); BlurInstall(); FixesInstall(); AuditInstall(); NativeMenuInstall(); SavesInstall();
+    DiagInstall(); WindowInstall(); InputInstall(); SoundInstall(); BlurInstall(); FixesInstall(); RecordsInstall(); AuditInstall(); NativeMenuInstall(); SavesInstall();
 }
 // A line for the game's console (debug remote), run as the console itself does (0x62C78A), on the game's thread.
 bool ConsoleRun(const char* line) {

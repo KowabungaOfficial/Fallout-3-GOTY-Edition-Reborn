@@ -1,4 +1,4 @@
-Fallout 3 GOTY Edition Reborn 1.04
+Fallout 3 GOTY Edition Reborn 1.05
 ==================================
 
 Modern PC fixes and options for Fallout 3 (GOG, Game of the Year Edition,
@@ -141,6 +141,10 @@ Fixes
     though they have damage for one; Grape, Berry and Orange Mentats never
     made addicted; the Nuka-Grenade's fire, the turrets' lasers and The
     Shocker did damage of the wrong kind
+  - Quests, conversations, scripts, perks, items and places: 603 records of
+    the game and its add-ons are put right while the game reads them. The list
+    is in FIXES.txt. No cut content comes back. fixData=0 in
+    Fallout3Reborn.ini turns it off
   - With V-Sync two finished pictures wait instead of one (triple buffering)
   - Crashes: the engine's queue for work of its other threads could run over;
     the interface's lists were changed by two threads at once; resetting the

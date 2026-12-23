@@ -150,6 +150,13 @@ static const struct { uint32_t id; int at; bool real; float was, now; } kData[] 
     {0x07b237, 0x16c, false, -1, 60}, {0x07b239, 0x16c, false, -1, 60}, {0x07b23a, 0x16c, false, -1, 60},      // turrets' lasers: went through energy protection (robots' and people's do not)
     {0x0bff62, 0x16c, false, -1, 61},                              // The Shocker: electric, but robots were no weaker or stronger against it
 };
+// file: 1 Anchorage, 2 The Pitt, 3 Broken Steel, 4 Point Lookout, 5 Mothership Zeta
+static const struct { uint32_t list; int file; uint32_t id; } kLists[] = {
+    {0x034248, 2, 0x00737c}, {0x075205, 2, 0x009383}, {0x0be9e8, 2, 0x008b8a}, {0x0be9da, 4, 0x00d5c0},    // repaired with each other: the Infiltrator, The Pitt's metal armor, welder's helmets, workman's coveralls
+    {0x031da5, 5, 0x002a71}, {0x031da5, 5, 0x006fc0},                                                                // Demolition Expert: cryo grenade and mine
+    {0x0b01d2, 3, 0x001081}, {0x0b01d2, 3, 0x002480}, {0x08945e, 3, 0x001081}, {0x08945e, 3, 0x002480}, {0x08945e, 2, 0x00b50f}, {0x0cc824, 3, 0x001080},   // gestures that go through armor
+};
+int RecordsFileIndex(int file);
 int g_dataFixed = 0;
 static void DataFixes() {
     static bool done = false; static DWORD since = 0; if (done || !g_cfg.fixData) return;
@@ -163,6 +170,20 @@ static void DataFixes() {
         else { int& v = *(int*)(f + d.at); if (v == (int)d.was) { v = (int)d.now; ++g_dataFixed; } }
     }
     Log("Values in the game's data: %d of %d put right", g_dataFixed, (int)(sizeof(kData) / sizeof(kData[0])));
+    // Things of the add-ons that belong on lists of the main game, which its file cannot name. They go to the end of a list and
+    // are not counted as added by a script, so nothing of it gets into saved games.
+    int lists = 0, all = 0;
+    for (auto& a : kLists) {
+        const int at = RecordsFileIndex(a.file); if (at < 0) continue; ++all;
+        uint8_t* l = form(a.list); uint8_t* f = form((uint32_t)at << 24 | a.id); if (!l || !f || l[4] != 0x55) continue;
+        void** n = (void**)(l + 0x18); bool there = false;
+        for (;;) { if (n[0] == f) { there = true; break; } if (!n[1]) break; n = (void**)n[1]; }
+        if (there) { ++lists; continue; }
+        if (!n[0]) { n[0] = f; ++lists; continue; }
+        void** m = (void**)((void* (__thiscall*)(void*, uint32_t))0x86b930)((void*)0x1090a78, 8); if (!m) continue;
+        m[0] = f; m[1] = nullptr; n[1] = m; ++lists;
+    }
+    Log("Lists of the main game: %d of %d things of the add-ons put on them", lists, all);
 }
 
 // ------------------------------------------------------------------ the decompressor

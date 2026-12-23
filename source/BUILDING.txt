@@ -25,6 +25,13 @@ d3dcompiler_47 on Windows, named by a hash of their source: a changed shader
 gets a new name and is compiled at the first start (TAA's takes about 90 s, in
 the background).
 
+tools/fixes makes Fallout3Reborn/fixes.bin (Python 3, FALLOUT3 = the game's
+folder): python3 pack.py fixes.bin. Each fix is a line in fixes/*.py that names
+the record, what is wrong now and what it becomes; it is refused when the data
+are not as it says. sc.py compiles the game's scripts (2279 of its 2303 scripts
+come out byte for byte the same), show.py prints a quest, a topic or an answer
+in readable form.
+
 tools/buttons/make_button_icons.py draws the PlayStation and Nintendo button
 pictures (Fallout3Reborn/buttons.bin).
 
@@ -79,7 +86,18 @@ engine.cpp
                 the values it has copied at the start (0x1067AF4 to 0x1067B14,
                 0x116F234 to 0x116F260, 0xF66F00) are written along with the
                 settings, so a change shows at once.
-fixes.cpp       bugs of the engine itself.
+records.cpp     mistakes in the game's data. 0x447470 reads the head of every
+                record of the data files; when fixes.bin has an entry for it,
+                the record is unpacked, the parts that are wrong are replaced
+                (each only if its CRC is the expected one) and the engine is
+                left with the new record in memory, marked as packed, so that
+                it reads that instead of the file. Records are told apart by
+                the file they are in, so another mod's version of one is left
+                alone. The engine's own error log (0x887DA0, emptied in the
+                release version) is written to game.txt with dbgRemote=1.
+fixes.cpp       bugs of the engine itself, and the things of the add-ons that
+                belong in lists of the main game: Fallout3.esm cannot name
+                them in its file, so they are added in memory.
   Sunlight      0x580876 turns the sun's x round for its light, but not y. The
                 operand points at a value of the mod's that is.
   Weapon's shine  the hands are drawn near the middle of the world; the engine
@@ -171,4 +189,6 @@ which is used instead when it is there) lets the mod read commands from
 Fallout3Reborn\cmd.txt (remote.cpp): console lines, pictures, controllers made
 by SDL, frame rates, the height of a jump and the speed of walking, the
 graphics card's time for each pass (gpu), the processor's for each function
-(samp), the textures (texaudit), the draws of one frame (draws).
+(samp), the textures (texaudit), the draws of one frame (draws), which answer
+somebody gives (talk, ask), whether a perk counts (perk), what the console says
+(tell), and how many data fixes were applied (records).

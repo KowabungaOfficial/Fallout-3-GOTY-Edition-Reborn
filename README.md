@@ -1,13 +1,13 @@
 # Fallout 3 GOTY Edition Reborn
 
-Fallout 3 (GOG, Game of the Year Edition, 1.7.0.3) on modern PCs: Vulkan through DXVK, 4K, 8K and ultrawide, 30 to 240 fps and more at the right game speed, a FOV slider up to 120, render scale, a new TAA, Temporal SMAA, SMAA and the game's MSAA, ambient occlusion, sharper and further shadows, longer draw distances, seven new pages inside the game's own Settings menu, support for almost every controller with button prompts to match, copies of the autosave, and fixes for its crashes and its stutter.
+Fallout 3 (GOG, Game of the Year Edition, 1.7.0.3) on modern PCs: Vulkan through DXVK, 4K, 8K and ultrawide, 30 to 240 fps and more at the right game speed, a FOV slider up to 120, render scale, a new TAA, Temporal SMAA, SMAA and the game's MSAA, ambient occlusion, sharper and further shadows, longer draw distances, seven new pages inside the game's own Settings menu, support for almost every controller with button prompts to match, copies of the autosave, and fixes for its crashes, its stutter and more than 70 mistakes in its quests, conversations, perks and items.
 
 > [!WARNING]
 > Claude was used to do a lot of this work.
 >
 > I just provide files and give it the vision.
 
-The mod is `d3d9.dll`, which sits next to the game, plus the `Fallout3Reborn` folder (DXVK for Vulkan, the controller layouts, the button pictures and the readme). None of the game's files is changed.
+The mod is `d3d9.dll`, which sits next to the game, plus the `Fallout3Reborn` folder (DXVK for Vulkan, the controller layouts, the button pictures, the fixes for the game's data and the readme). None of the game's files is changed.
 
 
 Installation
@@ -40,6 +40,7 @@ Features
 - **Light:** the sun shone from the north although it stands in the south; ground, walls and people's shadows now agree with it. The weapon in the hands shines the way it should, and the Pip-Boy's light reaches the ground next to other lights, too. One switch turns these off (Effects, Lighting Fixes).
 - **Saved games:** each of the player's shots took a list of everyone who had seen him into the save. The lists stay empty now, and old saves lose theirs when they are loaded.
 - **Mistakes in the game's data:** four weapons that never made a critical hit though they have damage for one (BB Gun, Rolling Pin, Fawkes' Gatling Laser, the sentry bots' laser), Mentats with flavors that never made addicted, and damage of the wrong kind (Nuka-Grenade, turrets' lasers, The Shocker). In memory only: no plugin, no file is changed.
+- **Quests, conversations, perks and items:** 603 records of the game and its add-ons are put right while the game reads them. Conversations that broke off for a woman or a man, answers that asked the wrong person for skill, karma or caps, lines that could never be heard, quest goals without markers, Point Lookout's perks that did nothing or too much, a Tesla Cannon that could not be repaired, 264 things that stood one inside the other, and spelling. No cut content comes back. The whole list is in [FIXES.txt](Fallout3Reborn/FIXES.txt).
 - **Fixes:** stutter from the engine's clock, timers that held it back at about 170 fps, crashes on processors with many cores and between its threads, the hang when quitting, no Equip and Drop in the Pip-Boy for a controller that came later, uneven menu cursor, mouse acceleration, quiet radios and museum voices, clicks on another screen that sent the game to the background, room for 2048 open files instead of 512 (many plugins), title cards skipped (option). The voices are decoded by the current Vorbis library, music and radio by Windows' own MP3 decoder whatever codec packs are installed, and Intel graphics are shown to the game as a card it knows (made after the usual fix, not tested on Intel graphics).
 
 Where the options are

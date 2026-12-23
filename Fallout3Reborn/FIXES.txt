@@ -1,0 +1,177 @@
+Fallout 3 GOTY Edition Reborn 1.05: fixes in the game's data
+=============================================================
+
+Mistakes in the quests, conversations, scripts, perks, items and places of
+Fallout 3 and its five add-ons, put right while the game reads its files. 603
+records are changed, in memory only: no plugin, no file is touched, and a
+record that another mod brings its own version of is left to that mod.
+fixData=0 in Fallout3Reborn.ini turns all of it off.
+
+Nothing is added and no cut content is brought back: every fix makes something
+work that is in the game already.
+
+Quests
+------
+  - A Meeting of the Minds (Point Lookout): attacking Desmond shows the goal to
+    kill him, the script named the quest's other version
+  - A Meeting of the Minds: the goals to kill or talk to Desmond and the
+    Professor have map markers, like in the quest's other version
+  - A Meeting of the Minds: with both dead, the quest closes all its goals and
+    Point Lookout hears of it, like in the quest's other version
+  - A Meeting of the Minds: killing Desmond ticks off the goal to kill him
+  - A Spoonful of Whiskey (Point Lookout): bringing the batteries ticks off
+    that goal, and the last goal has a marker
+  - Oasis: markers for the goals about Branchtender Cypress and Harold
+  - Holy Water (Broken Steel): markers for Brother Gerard and the monastery
+  - Rescue from Paradise: marker for the way to the slave pen
+  - Picking up the Trail: marker for the Citadel's gate while Doctor Li is
+    escorted
+  - Not of This World (Mothership Zeta): marker for Somah while the fight is
+    staged
+  - Those!: the goal at Marigold Station has a marker
+  - Take it Back!: marker for the control room of the purifier
+  - Paving the Way (Operation Anchorage): marker for the armory once it is open
+  - Who Dares Wins (Broken Steel): marker for the captured Vertibird
+  - You Gotta Shoot 'Em in the Head: the prototype medic armor waits between
+    two complaints about missing Med-X, as its script meant to
+  - Mothership Zeta: the two aliens that attack the survivors in the
+    Engineering Core come from the side away from the player, as the script's
+    own notes say; it never knew through which door the player came
+  - The Citadel's armory intercom stays silent once Knight Sergeant Durga is
+    dead
+  - The alien recharge station (Mothership Zeta) remembers which weapon the
+    player held, also for the Atomizer, the Disintegrator and the Drone Cannon
+
+Dialogue
+--------
+  - Doctors treat you when you have the price they name: they turned you away
+    with less than half more in your pocket
+  - Biwwy sells his Wazer Wifle for the bargained 250 caps to someone who has
+    250 (he wanted to see 500)
+  - Doctors treat crippled limbs of someone who is otherwise in full health:
+    the wandering ones, Cutter and Doctor Barrows said nothing was wrong
+  - Lucy in Little Lamplight asks for 50, 75 or 100 caps by how badly you are
+    hurt; it was always 50
+  - Bill Seward calls a woman ma'am
+  - Jack Smith's words before the fight in Andale fit a woman
+  - Andy Stahl's answer to a tough customer fits a woman
+  - President Eden speaks of her, not of him, over the speakers of Raven Rock
+    when the player is a woman
+  - Diego introduces himself as the new priest after Father Clifford's death
+  - Ymir greets someone he already knows as such
+  - Edgar and Millicent Wellington praise the end of the ghouls once and then
+    can be talked to again
+  - Knight Artemis describes the ring of the Citadel he stands in
+  - Pappy, Flash and Bittercup of Big Town mention Red's clinic once she is
+    back
+  - Rivet City's guards name the chief of security there is: Danvers after
+    Harkness is gone
+  - Mister Burke has his angry words for the one who told on him
+  - Amata answers someone who already agreed to stop the rebels or the Overseer
+    as such
+  - Obadiah Blackhall remembers that he paid the player
+  - The wounded in the add-on Mothership Zeta complain of the arm or leg that
+    was hit: both sides were asked for at once
+  - Wernher reminds the player of the slave clothes
+  - Lines for the same moment of which only the first could ever be heard now
+    take turns: the AntAgonizer, shopkeepers in Megaton, Mister Burke,
+    Ahzrukhal, Charon, Winthrop, Doctor Barrows, the Citadel's alarm, Dad,
+    Jenny Wilson, Oasis and Kenny
+  - Three Dog reports how Head of State ended: his lines waited for two values
+    that nothing ever set
+  - Lucas Simms asks how the bomb is coming along once the player has offered
+    to disarm it
+  - Clover and Crimson of Paradise Falls know whether Eulogy Jones is alive
+  - Little Lamplight: Lucy, Eclair, Stacey and Bumble recognize the Child at
+    Heart perk like the other children
+  - Winthrop talks about Gob to someone who has met him
+  - Megaton's settlers mention Doc Church while he is alive
+  - Manya speaks of Nathan's death
+  - Red of Big Town speaks of Timebomb's death
+  - Edgar Wellington mentions his wife's death
+  - Answers and greetings that depend on the player's skill, karma, health,
+    clothes or caps looked at the person speaking instead, so they never or
+    always showed: Harold, Fawkes, Vance, Bryan Wilks, Protector Casdin, Dukov,
+    Uncle Roe, Grandma Sparkle, Sawbones, Officer Gomez, Agatha, Billy Creel,
+    Doc Church, Cutter, Cherry, Pronto, Butch and the slavers of Paradise Falls
+  - Moira's warning about the loose radroach asked whether she was the player
+    herself
+  - Knick Knack and Zip of Little Lamplight comment on a corpse: the line
+    wanted one speaker to be both
+  - Calls for help and damage reports that start at half health: written as 50
+    instead of 0.5, they were used at any health
+  - Pinkerton talks for the 100 caps he is offered: the choice only showed up
+    with 101
+  - Zip's best trade needs a high Barter skill like the others need a low and a
+    medium one: it looked for 7 instead of 70
+  - Doc Church's second remark about radiation is heard, too
+  - Conversations that broke off for a woman because the answers were left out:
+    Zimmer about the job, Ahzrukhal about Charon's contract, Button Gwinnett in
+    the National Archives, the sentry of Big Town, Somah's plan on Mothership
+    Zeta
+  - Conversations that lacked answers for a man: Pinkerton about the android,
+    Dad about leaving the Vault
+  - Agatha gives a woman the key to her ammunition box as well, not only the
+    promise
+  - Three Dog finishes his report about the return to Vault 101 for a woman: he
+    said the first sentence over and over
+  - The Outcasts in the elevator (Operation Anchorage) end their talk for a
+    woman, too
+  - The ambush in The Pitt goes on for a woman like it does for a man
+  - Crimson and Clover of Paradise Falls finish their quarrel and Dad scolds a
+    rude child at the party, whoever the player is
+
+Perks
+-----
+  - Mirelurk Ecology (Point Lookout) works: its bonus looked at the player
+    instead of the one being hit, so it never did anything; and it is for
+    mirelurks only, as its text says
+  - Ghoul Ecology (Point Lookout) gives its bonus against ghouls, as its text
+    says, not against everybody
+  - Gray Matters (Point Lookout) takes off 25% of the damage to the head, as
+    its text says, not 75%
+  - Xenotech Expert (Mothership Zeta) also counts for the Captain's Sidearm and
+    the Electro-Suppressor
+  - Pyromaniac also counts for the Burnmaster
+  - Demolition Expert also counts for the Nuka-Grenade
+  - Demolition Expert also counts for the cryo grenade and the cryo mine
+    (Mothership Zeta)
+
+Items
+-----
+  - The Tesla Cannon (Broken Steel) can be repaired with another one: its list
+    of parts was empty
+  - The Toy Knife (Point Lookout) can be repaired with another one: its list
+    was empty
+  - Love Tap and Plunkett's Valid Points can be repaired with brass knuckles:
+    one asked for a list without weapons, the other had none
+  - Vault 101 security armor and helmet, the fifth merc outfit and police hats
+    can be repaired with another one of their kind
+  - Missing pictures in the Pip-Boy: the raider aviator helmet, Stanley's party
+    hat, the child's police cap and MacCready's helmet
+  - Radroaches spread their wings when idle: the animation was looked for in a
+    folder that does not exist
+  - The Behemoth's fist has a sound when it hits flesh
+  - People in Brotherhood, Army, Outcast, Medic, Enclave Shocktrooper and Robo-
+    Thor power armor no longer make the gestures that push their arms through
+    it: these suits and helmets were missing in the game's own lists
+  - The Infiltrator and the metal armor of The Pitt, welder's helmets and
+    workman's coveralls (Point Lookout) can be repaired with another one of
+    their kind
+
+World
+-----
+  - 264 things that stood twice at exactly the same place, one inside the other
+    (walls, rocks, rubble, clutter, furniture), are there once
+
+Text
+----
+  - Spelling and grammar in 112 subtitles, names, notes, terminals and messages
+
+Not in here
+-----------
+This is not everything that is wrong in Fallout 3. Holes in the land, things
+that float or are sunk in it, the paths people walk on, and mistakes that only
+show when a quest is played in one certain way are mostly not covered. The
+Updated Unofficial Fallout 3 Patch, a plugin, has far more of those. Records
+that a plugin brings along are left alone by this mod.
