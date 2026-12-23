@@ -1,0 +1,400 @@
+// Debug only ([Debug] dbgRemote=1): commands from a file, for testing. Fallout3Reborn\cmd.txt is read a few times a second
+// and deleted; the answers go to Fallout3Reborn\out.txt. One command a line, see Run() below.
+#include <windows.h>
+#include <mmsystem.h>
+#include <psapi.h>
+#include "common.h"
+#include <stdio.h>
+#include <tlhelp32.h>
+#include <sstream>
+#include <algorithm>
+#include <math.h>
+#include <deque>
+#include <map>
+
+volatile LONG g_shotWanted = 0;
+char g_shotName[64];
+static int g_crop[4];
+static volatile LONG g_remoteFrames = 0;
+
+static bool ReadMem(uint32_t a, void* o, size_t n) { SIZE_T g = 0; return ReadProcessMemory(GetCurrentProcess(), (void*)(uintptr_t)a, o, n, &g) && g == n; }
+
+static void Describe(DWORD a, std::string& out) {
+    HMODULE m = nullptr; wchar_t path[MAX_PATH]; char b[128];
+    MEMORY_BASIC_INFORMATION mbi;
+    if (!VirtualQuery((void*)(uintptr_t)a, &mbi, sizeof(mbi)) || !(mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE))) return;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)(uintptr_t)a, &m) || !m || !GetModuleFileNameW(m, path, MAX_PATH)) {
+        snprintf(b, sizeof(b), " %08lX", a); out += b; return; }
+    const wchar_t* nm = wcsrchr(path, L'\\'); nm = nm ? nm + 1 : path;
+    if (m == GetModuleHandleW(nullptr)) snprintf(b, sizeof(b), " %08lX", a); else snprintf(b, sizeof(b), " %ls+%lX", nm, a - (DWORD)(uintptr_t)m);
+    out += b;
+}
+void DumpStacks(FILE* f, DWORD only, int maxWords) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    THREADENTRY32 te = {sizeof(te)};
+    DWORD pid = GetCurrentProcessId(), self = GetCurrentThreadId();
+    for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te)) {
+        if (te.th32OwnerProcessID != pid || te.th32ThreadID == self || (only && te.th32ThreadID != only)) continue;
+        HANDLE t = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, te.th32ThreadID);
+        if (!t) continue;
+        CONTEXT c = {}; c.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+        static DWORD stack[1024]; SIZE_T got = 0;
+        if (SuspendThread(t) != (DWORD)-1) {
+            if (GetThreadContext(t, &c)) for (SIZE_T want = sizeof(stack); want >= 256 && !got; want /= 2)
+                if (!ReadProcessMemory(GetCurrentProcess(), (void*)(uintptr_t)c.Esp, stack, want, &got)) got = 0;
+            ResumeThread(t);
+        }
+        CloseHandle(t);
+        std::string s; Describe(c.Eip, s); s += " <-";
+        for (SIZE_T i = 0; i < got / 4 && (int)i < maxWords; ++i) Describe(stack[i], s);
+        if (f) fprintf(f, "thread %lu:%s\n", te.th32ThreadID, s.c_str()); else Log("thread %lu:%s", te.th32ThreadID, s.substr(0, 3000).c_str());
+    }
+    CloseHandle(snap);
+}
+
+// Where the main thread spends its time: its place is looked at every millisecond.
+static void Prof(FILE* f, int ms) {
+    HANDLE t = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, GetWindowThreadProcessId(g_hwnd, nullptr)); if (!t) return;
+    std::map<std::string, int> at, from; int n = 0; timeBeginPeriod(1);
+    for (DWORD t0 = timeGetTime(); timeGetTime() - t0 < (DWORD)ms; Sleep(1)) {
+        CONTEXT c = {}; c.ContextFlags = CONTEXT_CONTROL; static DWORD st[512]; SIZE_T got = 0;
+        if (SuspendThread(t) == (DWORD)-1) break;
+        if (GetThreadContext(t, &c)) ReadProcessMemory(GetCurrentProcess(), (void*)(uintptr_t)c.Esp, st, sizeof st, &got);
+        ResumeThread(t);
+        HMODULE m = nullptr; char name[MAX_PATH] = "?", b[96]; GetModuleHandleExA(6, (LPCSTR)(uintptr_t)c.Eip, &m); if (m) GetModuleFileNameA(m, name, MAX_PATH);
+        const char* sn = strrchr(name, '\\'); sn = sn ? sn + 1 : name; const bool exe = (uintptr_t)m == 0x400000;
+        if (exe) snprintf(b, sizeof b, "exe %06X", (unsigned)(c.Eip & ~0xffu)); else snprintf(b, sizeof b, "%s +%06X", sn, (unsigned)((c.Eip - (uintptr_t)m) & ~0xffu));
+        ++at[b]; ++n;
+        std::string chain; int k = 0; for (SIZE_T i = 0; i < got / 4 && k < 4; ++i) if (st[i] > 0x401005 && st[i] < 0xd99000 && *(const uint8_t*)(uintptr_t)(st[i] - 5) == 0xE8) { snprintf(b, sizeof b, " %06X", (unsigned)st[i]); chain += b; ++k; }
+        ++from[(exe ? "exe" : sn) + chain];
+    }
+    CloseHandle(t);
+    for (auto* m : {&at, &from}) { std::vector<std::pair<int, std::string>> v; for (auto& e : *m) v.push_back({e.second, e.first}); std::sort(v.rbegin(), v.rend()); fprintf(f, "-- of %d\n", n); for (size_t i = 0; i < v.size() && i < 22; ++i) fprintf(f, "%4d %s\n", v[i].first, v[i].second.c_str()); }
+}
+
+// Every thread: where it starts, and the processor time it took over ms.
+typedef LONG (WINAPI* NtQIT)(HANDLE, int, void*, ULONG, ULONG*);
+static double CpuMs(HANDLE t) { FILETIME a, b, k, u; if (!GetThreadTimes(t, &a, &b, &k, &u)) return 0; return (((uint64_t)k.dwHighDateTime << 32 | k.dwLowDateTime) + ((uint64_t)u.dwHighDateTime << 32 | u.dwLowDateTime)) / 1e4; }
+static void Threads(FILE* f, int ms) {
+    static NtQIT q = (NtQIT)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtQueryInformationThread");
+    struct T { DWORD id; HANDLE h; double t; }; std::vector<T> v; THREADENTRY32 te = {sizeof(te)}; HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te)) if (te.th32OwnerProcessID == GetCurrentProcessId()) if (HANDLE h = OpenThread(THREAD_QUERY_INFORMATION, FALSE, te.th32ThreadID)) v.push_back({te.th32ThreadID, h, CpuMs(h)});
+    CloseHandle(snap); Sleep(ms);
+    for (auto& t : v) {
+        const double d = CpuMs(t.h) - t.t; void* st = nullptr; if (q) q(t.h, 9, &st, 4, nullptr);
+        if (d > ms * 0.002) { HMODULE m = nullptr; char n[MAX_PATH] = "?"; GetModuleHandleExA(6, (LPCSTR)st, &m); if (m) GetModuleFileNameA(m, n, MAX_PATH); const char* sn = strrchr(n, '\\'); fprintf(f, "%6lu %5.1f%% pri %d start %s+%X\n", t.id, d * 100 / ms, GetThreadPriority(t.h), sn ? sn + 1 : n, (unsigned)((uintptr_t)st - (uintptr_t)m)); }
+        CloseHandle(t.h);
+    }
+}
+// Samples of one thread (0: the game's main one) to a file, for the tools: place and the return addresses on its stack.
+static void Samples(FILE* f, int ms, DWORD id, const std::string& name) {
+    HANDLE t = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, id ? id : GetWindowThreadProcessId(g_hwnd, nullptr)); if (!t) { fprintf(f, "no thread\n"); return; }
+    FILE* o = _wfopen((g_modDir + std::wstring(name.begin(), name.end())).c_str(), L"wb"); if (!o) { CloseHandle(t); return; }
+    HMODULE mods[256]; DWORD need = 0; EnumProcessModules(GetCurrentProcess(), mods, sizeof mods, &need); const uint32_t nm = std::min<uint32_t>(256, need / 4); fwrite(&nm, 4, 1, o);
+    struct R { uint32_t a, b; }; std::vector<R> code;
+    for (uint32_t i = 0; i < nm; ++i) { MODULEINFO mi = {}; GetModuleInformation(GetCurrentProcess(), mods[i], &mi, sizeof mi); char n[64] = {}; GetModuleBaseNameA(GetCurrentProcess(), mods[i], n, 63); const uint32_t v[2] = {(uint32_t)(uintptr_t)mi.lpBaseOfDll, mi.SizeOfImage}; fwrite(v, 4, 2, o); fwrite(n, 1, 64, o); code.push_back({v[0], v[0] + v[1]}); }
+    timeBeginPeriod(1); int n = 0; static uint32_t st[3072]; static uint32_t rec[260];
+    const int64_t f1 = PerfNow(); LARGE_INTEGER fr; QueryPerformanceFrequency(&fr);
+    for (int64_t next = f1; (PerfNow() - f1) * 1000 / fr.QuadPart < ms;) {
+        next += fr.QuadPart / 2000; while (PerfNow() < next) YieldProcessor();
+        CONTEXT c = {}; c.ContextFlags = CONTEXT_CONTROL; SIZE_T got = 0;
+        if (SuspendThread(t) == (DWORD)-1) break;
+        if (GetThreadContext(t, &c)) { MEMORY_BASIC_INFORMATION mb; size_t len = sizeof st; if (VirtualQuery((void*)(uintptr_t)c.Esp, &mb, sizeof mb)) len = std::min<size_t>(len, (uintptr_t)mb.BaseAddress + mb.RegionSize - c.Esp); ReadProcessMemory(GetCurrentProcess(), (void*)(uintptr_t)c.Esp, st, len, &got); }
+        ResumeThread(t);
+        uint32_t k = 1; rec[k++] = c.Eip;
+        for (SIZE_T i = 0; i < got / 4 && k < 250; ++i) for (auto& m : code) if (st[i] > m.a + 0x1000 && st[i] < m.b) {
+            const uint8_t* q = (const uint8_t*)(uintptr_t)st[i]; uint8_t w[7]; if (!ReadMem(st[i] - 7, w, 7)) break;
+            if (w[2] == 0xE8 || (w[5] == 0xFF && (w[6] & 0x38) == 0x10) || (w[4] == 0xFF && (w[5] & 0x38) == 0x10) || (w[1] == 0xFF && (w[2] & 0x38) == 0x10)) rec[k++] = st[i];
+            (void)q; break; }
+        rec[0] = k - 1; fwrite(rec, 4, k, o); ++n;
+    }
+    fclose(o); CloseHandle(t); fprintf(f, "%d samples\n", n);
+}
+// [10770ac]+1a0  ->  address
+static uint32_t Eval(const char*& p) {
+    uint32_t v = 0; bool first = true; int sign = 1;
+    while (*p && *p != ' ' && *p != ']') {
+        uint32_t t = 0;
+        if (*p == '+') { sign = 1; ++p; continue; }
+        if (*p == '-') { sign = -1; ++p; continue; }
+        if (*p == '[') { ++p; uint32_t a = Eval(p); if (*p == ']') ++p; if (!ReadMem(a, &t, 4)) t = 0; }
+        else { char* e; t = strtoul(p, &e, 16); if (e == p) break; p = e; }
+        v += sign * t; first = false; sign = 1;
+    }
+    (void)first;
+    return v;
+}
+static void Find(FILE* f, const std::string& hex) {
+    std::vector<uint8_t> pat; std::istringstream is(hex); std::string t;
+    while (is >> t) pat.push_back((uint8_t)strtoul(t.c_str(), nullptr, 16));
+    if (pat.size() < 3) { fprintf(f, "too short\n"); return; }
+    std::vector<uint8_t> buf(1 << 20); int n = 0;
+    MEMORY_BASIC_INFORMATION mbi;
+    for (uintptr_t a = 0x10000; a < 0xFFFE0000u && n < 40 && VirtualQuery((void*)a, &mbi, sizeof(mbi));) {
+        uintptr_t b = (uintptr_t)mbi.BaseAddress; size_t sz = mbi.RegionSize;
+        if (mbi.State == MEM_COMMIT && !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) && (mbi.Protect & 0xEE))
+            for (size_t o = 0; o < sz && n < 40; o += buf.size() - 64) {
+                SIZE_T g = 0; size_t w = std::min(buf.size(), sz - o);
+                if (!ReadProcessMemory(GetCurrentProcess(), (void*)(b + o), buf.data(), w, &g)) continue;
+                for (size_t i = 0; i + pat.size() <= g && n < 40; ++i)
+                    if (buf[i] == pat[0] && !memcmp(&buf[i], pat.data(), pat.size()) && &buf[0] != (uint8_t*)(b + o)) { fprintf(f, "  %08X\n", (unsigned)(b + o + i)); ++n; }
+            }
+        if (b + sz <= a) break;
+        a = b + sz;
+    }
+    fprintf(f, "%d found\n", n);
+}
+// the commanded controller
+static XINPUT_GAMEPAD s_pad; static DWORD s_padUntil = 0; static bool s_padOn = false;
+static void PadCommand(const std::string& k, int ms, bool waits = true) {
+    if (k == "off") { s_padOn = false; return; }
+    XINPUT_GAMEPAD g = {};
+    std::istringstream is(k); std::string t;
+    static const struct { const char* n; WORD b; } kB[] = {{"a", 0x1000}, {"b", 0x2000}, {"x", 0x4000}, {"y", 0x8000}, {"lb", 0x100}, {"rb", 0x200}, {"start", 0x10}, {"back", 0x20},
+        {"up", 1}, {"down", 2}, {"left", 4}, {"right", 8}, {"l3", 0x40}, {"r3", 0x80}};
+    while (std::getline(is, t, '+')) {
+        for (auto& b : kB) if (t == b.n) g.wButtons |= b.b;
+        if (t == "lt") g.bLeftTrigger = 255;
+        if (t == "rt") g.bRightTrigger = 255;
+        if (t.size() > 3 && t[2] == '=') {
+            SHORT v = (SHORT)(std::max(-1.0, std::min(1.0, atof(t.c_str() + 3))) * 32767);
+            if (t[0] == 'l' && t[1] == 'x') g.sThumbLX = v; else if (t[0] == 'l') g.sThumbLY = v; else if (t[1] == 'x') g.sThumbRX = v; else g.sThumbRY = v;
+        }
+    }
+    s_pad = g; s_padUntil = GetTickCount() + ms; s_padOn = true;
+    if (waits) Sleep(ms);
+}
+bool RemotePad(XINPUT_GAMEPAD& g) {
+    if (!s_padOn) return false;
+    if ((int)(s_padUntil - GetTickCount()) > 0) g = s_pad; else memset(&g, 0, sizeof(g));
+    return true;
+}
+
+// ------------------------------------------------------------------ keyboard and mouse, as the game reads them (input.cpp)
+struct KeyEv { int dik; int dx, dy, btn; DWORD ms; };
+static uint8_t s_keys[256]; static int s_mx = 0, s_my = 0, s_mb = 0, s_mz = 0;
+void RemoteKeys(uint8_t* keys) { for (int i = 0; i < 256; ++i) if (s_keys[i]) keys[i] = 0x80; }
+void RemoteMouse(LONG* x, LONG* y, LONG* z, BYTE* b) { *x += InterlockedExchange((LONG*)&s_mx, 0); *y += InterlockedExchange((LONG*)&s_my, 0); *z += InterlockedExchange((LONG*)&s_mz, 0); if (s_mb & 1) b[0] = 0x80; if (s_mb & 2) b[1] = 0x80; }
+static int Dik(const std::string& k) {
+    static const struct { const char* n; int d; } t[] = {{"esc", 1}, {"1", 2}, {"2", 3}, {"3", 4}, {"4", 5}, {"5", 6}, {"6", 7}, {"7", 8}, {"8", 9}, {"9", 10}, {"0", 11}, {"tab", 15}, {"q", 16}, {"w", 17}, {"e", 18}, {"r", 19}, {"t", 20},
+        {"y", 21}, {"u", 22}, {"i", 23}, {"o", 24}, {"p", 25}, {"enter", 28}, {"ctrl", 29}, {"a", 30}, {"s", 31}, {"d", 32}, {"f", 33}, {"g", 34}, {"h", 35}, {"j", 36}, {"k", 37}, {"l", 38}, {"tilde", 41}, {"shift", 42}, {"z", 44}, {"x", 45},
+        {"c", 46}, {"v", 47}, {"b", 48}, {"n", 49}, {"m", 50}, {"space", 57}, {"f5", 63}, {"f9", 67}, {"up", 200}, {"left", 203}, {"right", 205}, {"down", 208}, {"back", 14}};
+    for (auto& e : t) if (k == e.n) return e.d;
+    return 0;
+}
+// ------------------------------------------------------------------ on the game's own thread
+static std::deque<std::string> s_console; static CRITICAL_SECTION s_cs; static bool s_csOk = false;
+bool ConsoleRun(const char* line);                      // engine.cpp
+static volatile float s_turnZ = 0, s_turnX = 0, s_walk = 0;
+static void TurnTick() {       // debug: the player turns (degrees a second) and walks (units a second) by himself
+    extern float g_dt; uint8_t* p = *(uint8_t**)0x107a104; if (!p || (s_turnZ == 0 && s_turnX == 0 && s_walk == 0)) return;
+    float* r = (float*)(p + 0x20); r[2] += s_turnZ * 0.01745329f * g_dt; r[0] += s_turnX * 0.01745329f * g_dt;
+}
+void RemoteGameTick() {
+    TurnTick();
+    if (!s_csOk) return;
+    EnterCriticalSection(&s_cs); std::string l; if (!s_console.empty()) { l = s_console.front(); s_console.pop_front(); } LeaveCriticalSection(&s_cs);
+    if (!l.empty()) Log("Console: %s -> %d", l.c_str(), ConsoleRun(l.c_str()));
+}
+static void Shot(FILE* f, int kind) { InterlockedExchange(&g_shotWanted, kind); for (int i = 0; i < 100 && g_shotWanted; ++i) Sleep(50); fprintf(f, g_shotWanted ? "no frame\n" : "saved\n"); }
+void CamLogNow(); void DrawListNow(); bool BsaExtract(FILE* f, const std::string& bsa, const std::string& pat);
+static void Run(FILE* f, const std::string& line) {
+    std::istringstream is(line); std::string c; is >> c;
+    if (c.empty()) return;
+    fprintf(f, "> %s\n", line.c_str());
+    if (c == "quit") { fclose(f); Log("Debug remote: quit"); std::string a; is >> a; if (a == "clean") { DeleteFileW((g_modDir + L"out.txt").c_str()); DeleteFileW((g_modDir + L"Fallout3Reborn.ini").c_str()); } TerminateProcess(GetCurrentProcess(), 0); }
+    else if (c == "update") {   // a new build from Fallout3Reborn\new.dll, then the game starts again
+        std::wstring nw = g_modDir + L"new.dll", cur = g_gameDir + L"d3d9.dll", old = g_modDir + L"old.dll";
+        DeleteFileW(old.c_str());
+        bool ok = GetFileAttributesW(nw.c_str()) != INVALID_FILE_ATTRIBUTES && MoveFileW(cur.c_str(), old.c_str());
+        if (ok && !MoveFileW(nw.c_str(), cur.c_str())) { MoveFileW(old.c_str(), cur.c_str()); ok = false; }
+        fprintf(f, ok ? "updated\n" : "update failed %lu\n", GetLastError());
+        if (ok) { fflush(f); RestartGame(); }
+    }
+    else if (c == "restart") RestartGame();
+    else if (c == "chain") { std::string n; is >> n; wchar_t w[64]; MultiByteToWideChar(CP_ACP, 0, n.c_str(), -1, w, 64); if (MoveFileExW((g_modDir + w).c_str(), (g_modDir + L"cmd.txt").c_str(), MOVEFILE_REPLACE_EXISTING)) RestartGame(); else fprintf(f, "no such file\n"); }
+    else if (c == "fresh") { SetEnvironmentVariableW(L"F3R_FRESH", L"1"); RestartGame(); }
+    else if (c == "looks") { int v = 1; is >> v; SettingsLook(v); PatchesUpdate(); fprintf(f, "look now %d\n", SettingsLookNow()); }
+    else if (c == "shot") { std::string n; is >> n; snprintf(g_shotName, sizeof(g_shotName), "%s", n.c_str()); Shot(f, 1); }
+    else if (c == "crop") { std::string n; is >> n >> g_crop[0] >> g_crop[1] >> g_crop[2] >> g_crop[3]; snprintf(g_shotName, sizeof(g_shotName), "%s", n.c_str()); Shot(f, 2); }
+    else if (c == "freeze") { int on = 1; is >> on; g_dbgFreeze = on != 0; }
+    else if (c == "stack") DumpStacks(f, 0, 400);
+    else if (c == "wait") { int ms = 0; is >> ms; Sleep(ms); }
+    else if (c == "fps") { int ms = 2000; is >> ms; InterlockedExchange(&g_remoteFrames, 0); Sleep(ms); fprintf(f, "%.1f fps\n", g_remoteFrames * 1000.0 / ms); }
+    else if (c == "set") { std::string k, v; is >> k >> v; fprintf(f, SettingsSet(k.c_str(), v.c_str()) ? "ok\n" : "unknown key\n"); PatchesUpdate(); }
+    else if (c == "save") SettingsSave();
+    else if (c == "taaref") { int n = 0; is >> n; g_taaRef = 0; Sleep(60); g_taaRef = n; if (n) { extern int TaaRefReset(); TaaRefReset(); } }
+    else if (c == "taainfo") { extern int g_taaStat[8]; memset(g_taaStat, 0, sizeof g_taaStat); Sleep(500); fprintf(f, "frames %d history %d mask %d nocam %d noinv %d nomotion %d\n", g_taaStat[0], g_taaStat[1], g_taaStat[2], g_taaStat[4], g_taaStat[5], g_taaStat[6]); }
+    else if (c == "taadbg") { is >> g_tsDbg; }
+    else if (c == "menu") {     // until the main menu is there
+        Sleep(12000);
+    } else if (c == "world") {  // until the world is up and running
+        extern volatile int g_worldRun; int n = 60; is >> n; Sleep(600); int i = 0; for (; i < 450 && g_worldRun < n; ++i) Sleep(100); if (i >= 450) fprintf(f, "no world\n");
+    } else if (c == "cfg") {    // cfg: all of the engine's settings; cfg <part of a name>; cfg <name> <value>
+        static const struct { const char* n; uint32_t a; int k; } kCfg[] = {
+#include "cfg_names.inc"
+        };
+        std::string n, v; is >> n >> v;
+        for (auto& e : kCfg) {
+            if (!v.empty()) { if (n != e.n) continue; if (e.k == 1) *(float*)(uintptr_t)e.a = (float)atof(v.c_str()); else if (e.k == 2) *(uint8_t*)(uintptr_t)e.a = atoi(v.c_str()) != 0; else *(int*)(uintptr_t)e.a = atoi(v.c_str()); }
+            else if (!n.empty() && !strstr(e.n, n.c_str())) continue;
+            if (e.k == 1) fprintf(f, "%s=%g ", e.n, *(float*)(uintptr_t)e.a); else fprintf(f, "%s=%d ", e.n, e.k == 2 ? *(uint8_t*)(uintptr_t)e.a : *(int*)(uintptr_t)e.a);
+        }
+        fprintf(f, "\n");
+    } else if (c == "hdr") { extern int g_hdrLog; g_hdrLog = 1; Sleep(150);
+    } else if (c == "opts") {   // the entries of the game's Settings
+        for (uint32_t base : {0xF6B3A8u, 0xF6B3B8u}) {
+            const uint32_t *a = *(uint32_t**)(uintptr_t)(base + 4), n = *(uint32_t*)(uintptr_t)(base + 8);
+            for (uint32_t i = 0; i < n && i < 200; ++i) { const uint32_t* o = (const uint32_t*)a[i]; if (!o) continue;
+                char nm[64] = "?"; if (!ReadMem(o[1], nm, 60)) strcpy(nm, "?"); nm[60] = 0;
+                fprintf(f, "%s %u: %s cb %08X flags %X", base == 0xF6B3A8u ? "option" : "user", i, nm, o[2], o[3]); if (base != 0xF6B3A8u) fprintf(f, " type %d value %d default %d w %d count %d onSelect %08X", (int)o[4], (int)o[5], (int)o[6], (int)o[7], (int)o[8], o[11]); fprintf(f, "\n"); }
+        }
+    } else if (c == "aoshow") { extern int g_aoShow; is >> g_aoShow; }
+    else if (c == "motion") { extern int g_motionStat[4]; memset(g_motionStat, 0, sizeof g_motionStat); Sleep(500); fprintf(f, "seen %d drawn %d new %d still %d\n", g_motionStat[0], g_motionStat[1], g_motionStat[2], g_motionStat[3]); }
+    else if (c == "sdlpad") { is >> g_sdlTest; Sleep(300); fprintf(f, "%s", InputDescribePads().c_str()); }
+    else if (c == "pad") { std::string k; int ms = 100; is >> k >> ms; PadCommand(k, ms); }
+    else if (c == "hold") { std::string k; int ms = 100; is >> k >> ms; PadCommand(k, ms, false); }
+    else if (c == "key") { std::string k; int ms = 80; is >> k >> ms; std::vector<int> d; std::istringstream ks(k); std::string t; while (std::getline(ks, t, '+')) if (int x = Dik(t)) d.push_back(x); for (int x : d) s_keys[x] = 1; Sleep(ms); for (int x : d) s_keys[x] = 0; Sleep(60); }
+    else if (c == "mouse") { int x = 0, y = 0; is >> x >> y; s_mx += x; s_my += y; Sleep(60); }      // in the mouse's own steps
+    else if (c == "click") { int b = 1; is >> b; s_mb = b; Sleep(90); s_mb = 0; Sleep(60); }
+    else if (c == "wheel") { int z = -120; is >> z; s_mz += z; Sleep(60); }
+    else if (c == "con") { std::string r; std::getline(is, r); while (!r.empty() && r[0] == ' ') r.erase(0, 1); EnterCriticalSection(&s_cs); s_console.push_back(r); LeaveCriticalSection(&s_cs); Sleep(120); }
+    else if (c == "sun") { extern int g_sunLog; g_sunLog = 1; }
+    else if (c == "turn") { float z = 0, x = 0; is >> z >> x; s_turnZ = z; s_turnX = x; }
+    else if (c == "cams") { CamLogNow(); Sleep(200); }
+    else if (c == "jump" || c == "walk") {   // how high and long the player jumps, how fast he walks: the same at every frame rate
+        const uint8_t* p = *(uint8_t**)0x107a104; if (!p) { fprintf(f, "no player\n"); return; }
+        auto pos = [&](int k) { return *(const volatile float*)(p + 0x2c + 4 * k); };
+        timeBeginPeriod(1);
+        if (c == "jump") {
+            const float z0 = pos(2); float top = z0; DWORD t0 = timeGetTime(), up = 0, down = 0; s_keys[57] = 1;
+            for (DWORD t; (t = timeGetTime() - t0) < 2500;) {
+                if (t > 80) s_keys[57] = 0;
+                const float z = pos(2); if (z > top) top = z;
+                if (!up && z > z0 + 2) up = t; if (up && !down && t > up + 150 && z < z0 + 2) down = t;
+                Sleep(1);
+            }
+            fprintf(f, "jump: %.1f high, %lu ms in the air\n", top - z0, down ? down - up : 0);
+        } else {
+            int ms = 1500; is >> ms; s_keys[17] = 1; Sleep(600);
+            const float x0 = pos(0), y0 = pos(1); const DWORD t0 = timeGetTime(); Sleep(ms);
+            const float dx = pos(0) - x0, dy = pos(1) - y0; const DWORD t = timeGetTime() - t0; s_keys[17] = 0;
+            fprintf(f, "walk: %.1f units a second\n", sqrtf(dx * dx + dy * dy) * 1000.f / t);
+        }
+    }
+    else if (c == "del") {       // the test's own files in the mod's folder: del <name or pattern, one folder deep at most>
+        std::string n; is >> n; if (n.empty() || n.find("..") != std::string::npos || n.find(':') != std::string::npos || n[0] == '\\' || n[0] == '*') { fprintf(f, "no\n"); return; }
+        std::wstring w(n.begin(), n.end()), dir = g_modDir; const size_t k = w.rfind(L'\\'); if (k != std::wstring::npos) dir += w.substr(0, k + 1);
+        WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW((g_modDir + w).c_str(), &d); int done = 0, left = 0;
+        if (h != INVALID_HANDLE_VALUE) { do if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) (DeleteFileW((dir + d.cFileName).c_str()) ? done : left)++; while (FindNextFileW(h, &d)); FindClose(h); }
+        fprintf(f, "%d deleted, %d left\n", done, left);
+    }
+    else if (c == "env") { std::string n, v; is >> n >> v; SetEnvironmentVariableA(n.c_str(), v.empty() ? nullptr : v.c_str()); }
+    else if (c == "delsave") {   // the test's own saves
+        std::string n; is >> n; char now[MAX_PATH * 2] = {}; ((void (__cdecl*)(const char*, char*, int))0x6d47a0)("autosave", now, 0); std::string p = now; const size_t k = p.rfind('\\');
+        if (k != std::string::npos && n.find('\\') == std::string::npos && n.find("..") == std::string::npos) { p = p.substr(0, k + 1) + n; fprintf(f, "%s %s\n", DeleteFileA(p.c_str()) ? "deleted" : "not deleted", p.c_str()); }
+    }
+    else if (c == "threads") { int ms = 3000; is >> ms; Threads(f, ms); }
+    else if (c == "samp") { int ms = 3000; DWORD id = 0; std::string n = "samp.bin"; is >> ms >> id >> n; Samples(f, ms, id, n); }
+    else if (c == "prof") { int ms = 3000; is >> ms; Prof(f, ms); }
+    else if (c == "skip") { extern char g_dbgSkip[32]; std::string n; is >> n; snprintf(g_dbgSkip, 32, "%s", n.c_str()); }
+    else if (c == "plain") { extern int g_dbgPlain; is >> g_dbgPlain; }
+    else if (c == "water") { extern int g_waterAlways; is >> g_waterAlways; }
+    else if (c == "waterinfo") { extern int g_waterStat[3]; int WaterPart(); memset(g_waterStat, 0, sizeof g_waterStat); Sleep(500); fprintf(f, "%d frames, %d with a reflection, %d counts late, %.3f%% of the picture\n", g_waterStat[0], g_waterStat[1], g_waterStat[2], WaterPart() * 1e-4); }
+    else if (c == "motion") { extern int g_motionStat[4]; memset(g_motionStat, 0, 16); const LONG a = g_remoteFrames; Sleep(1000); const LONG n = std::max(1L, g_remoteFrames - a); fprintf(f, "a frame: %ld things, %ld still, %ld drawn again, %ld new\n", g_motionStat[0] / n, g_motionStat[3] / n, g_motionStat[1] / n, g_motionStat[2] / n); }
+    else if (c == "gpu") { extern std::string GpuProfRun(); extern int g_gpuSplit; g_gpuSplit = 0; is >> g_gpuSplit; fprintf(f, "%s", GpuProfRun().c_str()); }
+    else if (c == "passes") { extern std::string PassList(int); fprintf(f, "%s", PassList(500).c_str()); }
+    else if (c == "draws") { DrawListNow(); Sleep(400); }
+    else if (c == "bsa") { std::string a, p; is >> a; std::getline(is, p); while (!p.empty() && p[0] == ' ') p.erase(0, 1); for (auto& ch : a) if (ch == '_') ch = ' '; BsaExtract(f, a, p); }
+    else if (c == "peek") {
+        std::string a; int n = 8; is >> a >> n; const char* p = a.c_str(); uint32_t at = Eval(p);
+        for (int i = 0; i < n && i < 4096; ++i) {
+            uint32_t v; if (!ReadMem(at + i * 4, &v, 4)) { fprintf(f, " unreadable\n"); break; }
+            float fl; memcpy(&fl, &v, 4);
+            if (i % 4 == 0) fprintf(f, "%s%08X +%03X:", i ? "\n" : "", at + i * 4, i * 4);
+            fprintf(f, " %08X(%.5g)", v, fl);
+        }
+        fprintf(f, "\n");
+    } else if (c == "poke") {
+        std::string a, v; is >> a >> v; const char* p = a.c_str(); uint32_t at = Eval(p), x = strtoul(v.c_str(), nullptr, 16);
+        fprintf(f, WriteMem((void*)(uintptr_t)at, &x, 4) ? "ok %08X\n" : "failed %08X\n", at);
+    } else if (c == "pokef") {
+        std::string a; float v = 0; is >> a >> v; const char* p = a.c_str(); uint32_t at = Eval(p); fprintf(f, WriteMem((void*)(uintptr_t)at, &v, 4) ? "ok %08X\n" : "failed %08X\n", at);
+    } else if (c == "find") { std::string r; std::getline(is, r); Find(f, r); }
+    else fprintf(f, "?\n");
+}
+// Debug: files out of one of the game's archives (Data\<name>.bsa) whose path contains pat, to Fallout3Reborn\bsa\ .
+bool BsaExtract(FILE* out, const std::string& bsa, const std::string& pat) {
+    FILE* f = _wfopen((g_gameDir + L"Data\\" + std::wstring(bsa.begin(), bsa.end()) + L".bsa").c_str(), L"rb");
+    if (!f) { fprintf(out, "no archive\n"); return false; }
+    uint32_t h[9]; fread(h, 4, 9, f); struct Dir { uint32_t a, b, n, o; }; std::vector<Dir> d(h[4]); fread(d.data(), 16, h[4], f);
+    struct Ent { std::string dir, name; uint32_t size, off; }; std::vector<Ent> e;
+    for (auto& x : d) { uint8_t n = 0; fread(&n, 1, 1, f); std::string s(n, 0); fread(&s[0], 1, n, f); s.resize(strlen(s.c_str())); for (uint32_t i = 0; i < x.n; ++i) { uint32_t r[4]; fread(r, 4, 4, f); e.push_back({s, "", r[2], r[3]}); } }
+    std::string nm(h[7], 0); fread(&nm[0], 1, h[7], f); size_t p = 0; for (auto& x : e) { x.name = nm.c_str() + p; p += x.name.size() + 1; }
+    int n = 0; FILE* idx = _wfopen((g_modDir + L"bsa.bin").c_str(), L"wb");      // one file: name\0 size flags bytes (unpacked on the other side)
+    for (auto& x : e) { std::string full = x.dir + "\\" + x.name; if (!pat.empty() && full.find(pat) == std::string::npos) continue;
+        uint32_t sz = x.size & 0x3fffffff, fl = ((h[3] & 4) ? 1 : 0) ^ ((x.size & 0x40000000) ? 1 : 0) ? 1 : 0; if (h[3] & 0x100) fl |= 2;
+        std::vector<uint8_t> b(sz); _fseeki64(f, x.off, SEEK_SET); fread(b.data(), 1, sz, f); fwrite(full.c_str(), 1, full.size() + 1, idx); fwrite(&sz, 4, 1, idx); fwrite(&fl, 4, 1, idx); fwrite(b.data(), 1, sz, idx); ++n; }
+    fclose(idx); fclose(f); fprintf(out, "%d of %d files\n", n, (int)e.size()); return true;
+}
+static DWORD WINAPI Thread(LPVOID) {
+    std::wstring cmd = g_modDir + L"cmd.txt", out = g_modDir + L"out.txt";
+    CopyFileW(out.c_str(), (g_modDir + L"out-before.txt").c_str(), FALSE);
+    for (;;) {
+        Sleep(150);
+        FILE* c = _wfopen(cmd.c_str(), L"rb");
+        if (!c) continue;
+        std::string t; char b[4096]; size_t n; while ((n = fread(b, 1, sizeof(b), c)) > 0) t.append(b, n);
+        fclose(c);
+        if (t.empty()) continue;
+        DeleteFileW(cmd.c_str());
+        FILE* f = _wfopen(out.c_str(), L"wb"); if (!f) continue;
+        std::istringstream is(t); std::string l;
+        while (std::getline(is, l)) { while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back(); Run(f, l); fflush(f); }
+        fprintf(f, "done\n"); fclose(f);
+    }
+}
+void RemoteStart() { if (!g_cfg.dbgRemote && !g_freshRun) return; MoveFileExW((g_modDir + L"next.txt").c_str(), (g_modDir + L"cmd.txt").c_str(), MOVEFILE_REPLACE_EXISTING); InitializeCriticalSection(&s_cs); s_csOk = true; CreateThread(nullptr, 0, Thread, nullptr, 0, nullptr); }
+// Present: the picture to a BMP.
+// While it is tested, the game goes on when another window is clicked: it is not told.
+static WNDPROC s_wndProc = nullptr;
+static LRESULT CALLBACK TestWndProc(HWND w, UINT m, WPARAM a, LPARAM b) {
+    if ((m == WM_ACTIVATEAPP && !a) || (m == WM_ACTIVATE && LOWORD(a) == WA_INACTIVE) || (m == WM_NCACTIVATE && !a) || m == WM_KILLFOCUS) return DefWindowProcA(w, m, a, b);
+    return CallWindowProcA(s_wndProc, w, m, a, b);
+}
+void RemoteFrame(IDirect3DDevice9* dev) {
+    if (!s_wndProc && g_hwnd) { s_wndProc = (WNDPROC)GetWindowLongPtrA(GetAncestor(g_hwnd, GA_ROOT), GWLP_WNDPROC); SetWindowLongPtrA(GetAncestor(g_hwnd, GA_ROOT), GWLP_WNDPROC, (LONG_PTR)&TestWndProc); }
+    InterlockedIncrement(&g_remoteFrames);
+    if (!g_shotWanted) return;
+    IDirect3DSurface9 *bb = nullptr, *rt = nullptr, *sys = nullptr;
+    if (SUCCEEDED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb)) && bb) {
+        D3DSURFACE_DESC d; bb->GetDesc(&d);
+        UINT w = d.Width, h = d.Height; while (w > 1920) { w /= 2; h /= 2; }
+        RECT rc = {}, *from = nullptr;
+        if (g_shotWanted == 2) {
+            rc.left = std::max(0, std::min(g_crop[0], (int)d.Width - 16)); rc.top = std::max(0, std::min(g_crop[1], (int)d.Height - 16));
+            w = std::max(16, std::min(g_crop[2], (int)d.Width - (int)rc.left)); h = std::max(16, std::min(g_crop[3], (int)d.Height - (int)rc.top));
+            rc.right = rc.left + w; rc.bottom = rc.top + h; from = &rc;
+        }
+        if (SUCCEEDED(dev->CreateRenderTarget(w, h, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &rt, nullptr)) &&
+            SUCCEEDED(dev->StretchRect(bb, from, rt, nullptr, from ? D3DTEXF_NONE : D3DTEXF_LINEAR)) &&
+            SUCCEEDED(dev->CreateOffscreenPlainSurface(w, h, D3DFMT_X8R8G8B8, D3DPOOL_SYSTEMMEM, &sys, nullptr)) && SUCCEEDED(dev->GetRenderTargetData(rt, sys))) {
+            D3DLOCKED_RECT r;
+            if (SUCCEEDED(sys->LockRect(&r, nullptr, D3DLOCK_READONLY))) {
+                wchar_t p[MAX_PATH]; swprintf(p, MAX_PATH, L"%lscap_%hs.bmp", g_modDir.c_str(), g_shotName);
+                if (FILE* f = _wfopen(p, L"wb")) {
+                    UINT row = (w * 3 + 3) & ~3u; std::vector<uint8_t> line(row);
+                    BITMAPFILEHEADER fh = {0x4D42, (DWORD)(54 + row * h), 0, 0, 54}; BITMAPINFOHEADER ih = {40, (LONG)w, (LONG)h, 1, 24, 0, row * h, 0, 0, 0, 0};
+                    fwrite(&fh, 14, 1, f); fwrite(&ih, 40, 1, f);
+                    for (UINT y = h; y-- > 0;) { const uint8_t* s = (const uint8_t*)r.pBits + y * r.Pitch; for (UINT x = 0; x < w; ++x) memcpy(&line[x * 3], s + x * 4, 3); fwrite(line.data(), 1, row, f); }
+                    fclose(f);
+                }
+                sys->UnlockRect();
+            }
+        }
+        if (sys) sys->Release();
+        if (rt) rt->Release();
+        bb->Release();
+    }
+    InterlockedExchange(&g_shotWanted, 0);
+}

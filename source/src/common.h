@@ -1,0 +1,218 @@
+// Fallout 3 GOTY Edition Reborn - shared declarations
+#pragma once
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define DIRECTINPUT_VERSION 0x0800
+#include <windows.h>
+#include <d3d9.h>
+#include <dinput.h>
+#include <xinput.h>
+#include <stdint.h>
+#include <string>
+#include <vector>
+
+#define F3R_NAME    "Fallout 3 GOTY Edition Reborn"
+#define F3R_VERSION "1.01"
+
+// ---------------------------------------------------------------- logging
+void Log(const char* fmt, ...);
+
+// ---------------------------------------------------------------- paths
+extern std::wstring g_gameDir;   // folder that holds Game.exe (with trailing backslash)
+extern std::wstring g_modDir;    // g_gameDir + L"Fallout3Reborn\\"
+extern bool g_isGame;            // false when loaded by the launcher or another tool
+
+// ---------------------------------------------------------------- settings
+enum DisplayMode { DM_FULLSCREEN = 0, DM_BORDERLESS = 1, DM_WINDOWED = 2 };
+enum Renderer    { R_VULKAN = 0, R_D3D9 = 1 };
+
+struct Settings {
+    // display
+    int renderer      = R_VULKAN;
+    int width = 0, height = 0;  // 0 = desktop
+    int refresh       = 0;     // 0 = highest available
+    int displayMode   = DM_BORDERLESS;
+    int renderScale   = 100;   // percent of the resolution the game renders at (50..200)
+    int vsync         = 1;
+    int fpsCap        = 0;     // 0 = match refresh rate
+    int showFps       = 0;
+    // camera
+    float fov         = 75.f;  // the world's field of view, as the game counts it (4:3 width; wider screens add to the sides)
+    float fovWeapon   = 55.f;  // hands and weapon
+    int   idleCamera  = 1;     // the camera circling the player when nothing is pressed
+    int   cameraShake = 1;
+    // anti-aliasing (postfx.cpp): 0 off, 1 FXAA, 2..5 SMAA low / medium / high / ultra, 6 FXAA Ultra, 7 Temporal SMAA, 8 TAA
+    int   aaMode      = 8;
+    int   taaSmaa     = 1;     // SMAA Ultra where TAA has no history yet
+    float taaSharp    = 0.5f;
+    int   aniso       = 16;
+    float lodBias     = 0.f;
+    // distances: 0 the game's Ultra, 1 far, 2 very far
+    int   distObjects = 2, distActors = 2, distItems = 2, distLand = 2, distTrees = 2, distGrass = 2, distLights = 2;
+    int   grassDensity = 1;    // 0 the game's, 1 denser, 2 densest
+    int   decals      = 2;     // 0 the game's, 1 more, 2 many
+    int   water       = 1;     // 1 high quality reflections (2048, everything reflected)
+    // shadows
+    int   shadows     = 1;
+    int   shadowRes   = 4096;  // 1024 / 2048 / 4096
+    int   shadowCount = 2;     // people with shadows: 0 the game's, 1 more, 2 most
+    int   shadowDist  = 2;     // 0 the game's, 1 far, 2 very far
+    int   shadowSoft  = 1;     // the mod's smoother filter
+    int   canopy      = 1;     // the trees' shadows on the ground
+    int   ao          = 2;     // ambient occlusion: 0 off, 1 medium, 2 high
+    float aoStrength  = 1.f;
+    int   selfShadow  = 1;     // people's shadows fall on themselves
+    // the game's effects
+    int   motionBlur = 1, dof = 1, bloom = 1, sunbeams = 0, heat = 1, radialBlur = 1, colorGrade = 1, eyeAdapt = 1, fog = 1, sunGlare = 1, screenBlood = 1;
+    // the mod's effects
+    float sharpen     = 0.f;
+    int   vignetteOn  = 0, chromaOn = 0, grainOn = 0;
+    float vignette    = 0.35f, chroma = 0.3f, grain = 0.25f;
+    int   dither      = 1;
+    float brightness = 0.f, contrast = 1.f, saturation = 1.f, vibrance = 0.f, gamma = 1.f, temperature = 0.f;
+    int   hudEdges    = 1;     // wide screens: the HUD at the screen's edges (0: in the middle 16:9)
+    // controller
+    int   padExtra    = 1;     // PlayStation / Switch / generic pads through SDL
+    int   padAuto     = 1;     // prompts follow what was used last: the pad or keyboard and mouse
+    int   padStyle    = 0;     // button pictures: 0 the pad in use, 1 Xbox, 2 PlayStation, 3 Nintendo
+    float deadzoneL = 0.f, deadzoneR = 0.f, stickCurve = 1.f, camSensX = 1.f, camSensY = 1.f;
+    int   invertX = 0, invertY = 0;
+    float vibration   = 1.f;
+    int   swapAB      = 0;
+    int   mapA = 0, mapB = 1, mapX = 2, mapY = 3, mapLB = 4, mapRB = 5, mapLT = 6, mapRT = 7, mapL3 = 8, mapR3 = 9;
+    // the rest
+    int   skipIntro   = 1;     // the title cards at the start
+    int   skipLauncher = 1;
+    int   autosaveCopies = 1;  // the two autosaves before the current one are kept
+    int   cursorFix   = 1;     // menus on wide screens: the cursor moves evenly in both directions
+    int   mouseAccel  = 0;     // the game's mouse acceleration
+    int   dxvkHud     = 0;
+    int   gpuNvidia   = 0;     // the game is told it runs on a GeForce (its shaders for those cards)
+    int   frameLatency = 1;
+    int   steadyTime  = 1;
+    int   fixAudio    = 1;     // the radio, music and voices from afar at their full loudness
+    int   fixCrashes  = 1;     // the engine settings that keep it stable on today's processors
+    // debugging ([Debug] in the ini)
+    int   dbgRemote = 0, dbgPerf = 0, dbgTaaKeys = 0, dbgFxKeys = 0, dbgVirtualPad = 0, dbgPadTest = 0, dbgPadStyle = 0, dbgGfxProbe = 0, dbgPassthrough = 0;
+};
+
+extern Settings g_cfg;
+extern bool g_freshRun;
+void SettingsLoad();
+void SettingsSave();
+bool SettingsSet(const char* key, const char* val);
+void SettingsLook(int v);                         // 0 the game's own look, 1 with the mod's improvements
+int  SettingsLookNow();                           // which of them it is now, 2 neither
+void WriteDxvkConf();
+extern int g_renderW, g_renderH;   // the size the game renders at (render scale applied)
+extern int g_outW, g_outH;         // the size it is shown at
+extern bool g_pictureScaled;       // the picture has another size than the window that shows it
+int  RunDisplayMode();             // the display mode of this session (a render scale other than 100% needs a window)
+
+// ---------------------------------------------------------------- hooks
+bool  IatHook(HMODULE mod, const char* dll, const char* func, void* hook, void** orig);
+void* VtableHook(void* obj, int index, void* hook);
+bool  InGameCode(void* p);       // address inside Game.exe's image
+bool  CodeHook(void* target, void* detour, void** orig, const char* what);
+bool  GameCodeHook(void* target, void* detour, void** orig, const char* what);
+bool  ApiHook(const wchar_t* dll, const char* func, void* detour, void** orig);
+bool  ApiUnhook(const wchar_t* dll, const char* func);
+void  MiscFrame();
+void  GfxProbeCompiler(HMODULE d3dcompiler);
+void  MenuNote(const char* text);
+void  GfxProbeDevice(IDirect3DDevice9* dev);
+uint8_t* PatternScan(HMODULE mod, const char* pattern, uint8_t* start = nullptr);
+bool  WriteMem(void* dst, const void* src, size_t len);
+
+// ---------------------------------------------------------------- engine (engine.cpp)
+bool WriteCall(uint32_t at, uint32_t expect, void* to, const char* what);   // a call instruction of the game's, to the mod
+void EngineEarly();              // in DllMain: the one call that is changed before the game starts
+void EngineInstall();            // before the renderer is made
+void EngineApply(bool start);    // the settings to the engine's own (start: also those it reads once)
+void PatchesUpdate();            // live settings after a change in the menu
+void PatchesFrame();             // once per presented frame: pacing and the frame time for the game
+int  TargetFps();
+int  AutoFps();
+extern volatile bool g_dbgFreeze;
+extern float g_aspect;           // the picture's shape
+extern int   g_bbW, g_bbH;       // back buffer size
+extern volatile LONG g_padStyle; // buttons of the pad the game reads: 0 Xbox, 1 PlayStation, 2 Nintendo
+struct Cam { float vp[16]; float view[16]; float proj[16]; float pos[3]; float zn, zf; bool ok; };
+extern Cam g_cam;                // this frame's world camera, without TAA's offset
+bool MenuModeNow();              // a menu is up (the world stands still)
+void NativeMenuInstall();        // the pages in the game's Settings
+void SavesInstall();             // autosave copies
+// Controller buttons (input.cpp): the ten buttons that can be given other jobs, in the order A, B, X, Y, LB, RB, LT,
+// RT, L3, R3. PadMap(out): for each of the game's buttons, the pad's button that does its job now (Swap A and B
+// included). PadMapSet(game, pad): gives the game's button to that pad button (the button that had it takes the old one).
+enum { PAD_MAPPED = 10 };
+void PadMap(int out[PAD_MAPPED]);
+uint64_t PadMapKey();
+void PadMapSet(int game, int pad);
+void PadMapReset();
+void PadMapCommit();
+void ShadersInstall(IDirect3DDevice9* dev);
+void ShadersPresent();
+void PostFxCaptureStart(bool plain = false);
+void PostFxCapture(IDirect3DDevice9* dev);
+void PostFxAaNow(IDirect3DDevice9* dev);        // the world is drawn, the HUD is not: anti-aliasing and the mod's effects
+void PostFxAaPresent(IDirect3DDevice9* dev);
+void AaCaptureDepth(IDirect3DTexture9* t, UINT w, UINT h, float u, float v);
+bool AaJitter(float* jx, float* jy);            // this frame's offset for world draws (clip space)
+bool ShadersWorldCamera(float* vp16);           // the world camera (rows c0..c3)
+extern int g_taaRef, g_tsDbg;
+extern bool g_aaDone;
+extern volatile bool g_modDraw;  // the mod draws its own pass in the game's frame: hooks pass calls on
+void PresentReturned();
+
+// ---------------------------------------------------------------- d3d
+IDirect3D9* WINAPI RealCreate9(UINT sdk);
+void HookD3D9(IDirect3D9* d3d);
+void RendererInit(IDirect3DDevice9* dev, HWND hwnd);
+void RendererFrame(IDirect3DDevice9* dev);
+void RendererLost();
+void RendererReset(IDirect3DDevice9* dev);
+extern HWND g_hwnd;
+extern bool g_usingDxvk;
+extern const char* g_rendererNote;
+
+// ---------------------------------------------------------------- input
+void InputInstall();
+void InputFrame();               // once a frame from Present
+std::string InputDescribePads();
+extern volatile DWORD g_lastPadKey;
+extern int g_sdlTest;
+
+// ---------------------------------------------------------------- the rest
+void WindowInstall();
+void DiagInstall();
+void RestartGame();
+void RemoteStart();
+void RemoteFrame(IDirect3DDevice9* dev);
+bool RemotePad(XINPUT_GAMEPAD& g);
+void MenuInit(IDirect3DDevice9* dev, HWND hwnd);  // the FPS counter
+void MenuDraw(IDirect3DDevice9* dev);
+void MenuLost();
+void MenuReset();
+void MenuNote(const char* text);
+void PostFxLost();
+extern std::string g_pfxError;
+
+// ---------------------------------------------------------------- perf probe (debug, dbgPerf=1; perf.cpp)
+enum PerfCat { PF_DRAWMOD, PF_DRAW, PF_BIND, PF_TEXCREATE, PF_TEXHASH, PF_SHADER, PF_PRESENT, PF_FRAMEWORK, PF_BUFLOCK, PF_TEXLOCK,
+               PF_BUFCREATE, PF_PACE, PF_N };
+extern volatile LONG g_perfOn;
+int64_t PerfNow();
+void PerfAdd(int cat, int64_t ticks, int64_t bytes = 0);
+struct PerfScope {
+    int c; int64_t t0, b;
+    explicit PerfScope(int cat, int64_t bytes = 0) : c(cat), t0(g_perfOn ? PerfNow() : 0), b(bytes) {}
+    ~PerfScope() { if (t0) PerfAdd(c, PerfNow() - t0, b); }
+};
+void PerfInit();
+void PerfFrame();
+void PerfHookDevice(IDirect3DDevice9* dev);

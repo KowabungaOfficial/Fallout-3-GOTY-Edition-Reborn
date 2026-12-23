@@ -1,0 +1,105 @@
+Building Fallout 3 GOTY Edition Reborn
+======================================
+Cross-compiled on Linux with MinGW-w64 (i686-w64-mingw32-g++, C++17).
+
+Dependencies (./get-deps.sh downloads the first three into deps/; build.sh
+also takes IMGUI, MH and SDL from the environment; SMAA is in src/smaa):
+  Dear ImGui 1.91.9b   https://github.com/ocornut/imgui
+  SDL 3.4.22 (static, i686)  https://github.com/libsdl-org/SDL
+  MinHook (6c159f4)    https://github.com/TsudaKageyu/minhook
+  DXVK 3.2.1           https://github.com/doitsujin/dxvk  (d3d9 only, built
+                       separately; the built d3d9.dll is in
+                       Fallout3Reborn/dxvk)
+  SMAA (71c806a)       https://github.com/iryoku/smaa  (MIT)
+
+Run ./get-deps.sh, then ./build.sh. It writes out/d3d9.dll. SDL 3 has no
+ready-made static library for MinGW, so get-deps.sh builds it from its source
+and also needs cmake and ninja.
+
+The release's Fallout3Reborn/cache holds the mod's shaders compiled by
+d3dcompiler_47 on Windows, named by a hash of their source: a changed shader
+gets a new name and is compiled at the first start (TAA's takes about 90 s, in
+the background).
+
+tools/buttons/make_button_icons.py draws the PlayStation and Nintendo button
+pictures (Fallout3Reborn/buttons.bin).
+
+
+The game
+--------
+Fallout3.exe 1.7.0.3 (base 0x400000, never moved). The mod looks at the bytes
+of each place before it hooks or changes it, and leaves out (with a line in
+the log) what does not match. No file of the game is changed.
+
+
+Design notes, by file
+---------------------
+engine.cpp
+  Settings      the engine reads its INI files into settings objects; the mod
+                writes over their values right after that (0x6EE5BA) and
+                remembers what was there. While the game saves its INI
+                (0x6806F0) the player's own values are put back.
+  Clock         BSTimer (0x1090BA0) is given the measured frame time through
+                its own "clamp" path, as a fraction. fMaxTime follows it, so
+                Havok makes one step per frame. The engine's other timers
+                (all go through 0x86C280) slept until 10 ms had passed, and
+                the main thread waited for them; they get the real time too.
+  Cameras       0x871CA0 sets a camera: TAA's sub-pixel offset goes into the
+                frustum here, and the camera is kept for the passes of the
+                mod.
+  Before the HUD  the call at 0x6ED87F: the scene is finished and anti-aliased
+                there, so menus, HUD and subtitles are never touched.
+  Water         the culling for the reflections (0x499493, 0x4994B5) and the
+                copy of the scene for bent light (0xAE8E81) are left out while
+                the graphics card counts no pixel of the water (shaders.cpp).
+  Task queue    the main thread's queue of work from other threads (vtable
+                0xE112A8/AC) took its entries from a 4 MB heap that could run
+                over (about 140,000 entries in one frame after a jump across
+                the map); they come from Windows' heap now, through a list of
+                free ones.
+  Interface lists  0xBEDC80, 0xBEE1C0 and 0xBEE3A0 change lists that another
+                thread reads; they take the lock the rest of the code uses.
+  Quitting      the call at 0x6EED57: settings are saved, the process ends.
+scene.cpp       the world's depth while the game goes on to the hands: with TAA
+                they get the near half of its range instead of a cleared
+                buffer, the other modes keep a copy. Ambient occlusion (half
+                size, edge-aware), sun rays. The sun
+                is TES (0x107A0D8) +0x68 sky, +0x28 sun, +0x04 its node.
+motion.cpp      what moves by itself (people, objects, the weapon) is drawn
+                once more into a picture of its movement, for TAA, all in one
+                go when the scene is complete.
+targets.cpp     the game's one depth buffer is made as a texture (INTZ), so
+                shaders can read it.
+shaders.cpp     names the game's shaders (from shaderpackage), swaps its last
+                full-screen pass (bloom, eye adaptation, color grading), heat
+                haze and the shadow filter. With DXVK and TAA the last pass
+                puts the ambient occlusion on as well.
+postfx.cpp      FXAA, SMAA, Temporal SMAA, TAA, the Picture page. With TAA the
+                game's last pass draws into a texture instead of the back
+                buffer. SMAA fills in what TAA has no history for, in squares
+                of 32 x 32 pixels that have such places.
+nativemenu.cpp  the pages in the game's Settings: entries are the game's own
+                option objects, made at 0x681D60 and shown by 0x67F920. The
+                Pip-Boy's pages are made again when controller and keyboard
+                change (InventoryMenu's own handler for that is empty).
+input.cpp       XInput calls 2 and 3 of the game, SDL pads, DirectInput. The
+                game is told "no controller" while keyboard and mouse are what
+                was used last; its message box about it is left out
+                (0x6276F8).
+buttons.cpp     the button pictures in Interface\Shared\InterfaceShared0.dds
+                are swapped when that texture is set.
+saves.cpp       copies of the autosave, before 0x6D5EE0 writes over it.
+main.cpp        loads DXVK or Windows' own Direct3D 9. A Vulkan 1.3 driver is
+                asked for first (DXVK ends the program without one), and a
+                start with Vulkan that never got to a picture is followed by
+                one with DirectX 9.
+window.cpp      the window, the picture's shape in it, starting again.
+
+
+Testing
+-------
+[Debug] dbgRemote=1 in Fallout3Reborn.ini lets the mod read commands from
+Fallout3Reborn\cmd.txt (remote.cpp): console lines, pictures, controllers made
+by SDL, frame rates, the height of a jump and the speed of walking, the
+graphics card's time for each pass (gpu), the processor's for each function
+(samp).
