@@ -17,7 +17,7 @@
 #include <vector>
 
 #define F3R_NAME    "Fallout 3 GOTY Edition Reborn"
-#define F3R_VERSION "1.03"
+#define F3R_VERSION "1.04"
 
 // ---------------------------------------------------------------- logging
 void Log(const char* fmt, ...);
@@ -54,7 +54,7 @@ struct Settings {
     float taaSharp    = 0.5f;
     int   aniso       = 16;
     float lodBias     = 0.f;
-    // distances: 0 the game's Ultra, 1 far, 2 very far
+    // distances: 0 the game's Ultra, 1 far, 2 all the engine can
     int   distObjects = 2, distActors = 2, distItems = 2, distLand = 2, distTrees = 2, distGrass = 2, distLights = 2;
     int   grassDensity = 1;    // 0 the game's, 1 denser, 2 densest
     int   decals      = 2;     // 0 the game's, 1 more, 2 many
@@ -70,10 +70,10 @@ struct Settings {
     float aoStrength  = 1.f;
     int   selfShadow  = 1;     // people's shadows fall on themselves
     // the game's effects
-    int   motionBlur = 1, dof = 1, bloom = 1, sunbeams = 0, heat = 1, radialBlur = 1, colorGrade = 1, eyeAdapt = 1, fog = 1, fogIndoors = 1, tint = 1, sunGlare = 1, screenBlood = 1;
+    int   motionBlur = 1, dof = 1, bloom = 1, sunbeams = 0, heat = 1, radialBlur = 1, drinkBlur = 1, colorGrade = 1, eyeAdapt = 1, fog = 1, fogIndoors = 1, tint = 1, sunGlare = 1, screenBlood = 1;
     // the mod's effects
-    float shine       = 0.3f;    // specular light on surfaces, 0 none
-    float highlights  = 0.3f;    // 0 to 1: how much what is brighter than white is held back
+    float shine       = 0.2f;    // specular light on surfaces, 0 none
+    float highlights  = 0.2f;    // 0 to 1: how much what is brighter than white is held back
     float sharpen     = 0.f;
     int   vignetteOn  = 0, chromaOn = 0, grainOn = 0;
     float vignette    = 0.35f, chroma = 0.3f, grain = 0.25f;
@@ -100,6 +100,11 @@ struct Settings {
     int   frameLatency = 1;
     int   steadyTime  = 1;
     int   fixAudio    = 1;     // the radio, music and voices from afar at their full loudness
+    int   fixLight    = 1;     // sunlight from where the sun is, shine on the first-person weapon, its muzzle flash on the hands
+    int   fixSaves    = 1;     // saved games without the lists nobody reads
+    int   fixFlicker  = 1;     // Vulkan: the depth of the scene in floats, turned round: exact far away
+    int   fixData     = 1;     // wrong values in the game's data (fixes.cpp)
+    int   fixZip      = 1;     // a present-day decompressor
     int   fixCrashes  = 1;     // the engine settings that keep it stable on today's processors
     // debugging ([Debug] in the ini)
     int   dbgRemote = 0, dbgPerf = 0, dbgTaaKeys = 0, dbgFxKeys = 0, dbgVirtualPad = 0, dbgPadTest = 0, dbgPadStyle = 0, dbgGfxProbe = 0, dbgPassthrough = 0;
@@ -151,7 +156,7 @@ struct Cam { float vp[16]; float view[16]; float proj[16]; float pos[3], org[3];
 extern Cam g_cam;                // this frame's world camera, without TAA's offset
 bool MenuModeNow();              // a menu is up (the world stands still)
 void NativeMenuInstall();        // the pages in the game's Settings
-void SavesInstall();             // autosave copies
+void SavePath(const char* name, char* out); void SavesInstall();             // autosave copies
 // Controller buttons (input.cpp): the ten buttons that can be given other jobs, in the order A, B, X, Y, LB, RB, LT,
 // RT, L3, R3. PadMap(out): for each of the game's buttons, the pad's button that does its job now (Swap A and B
 // included). PadMapSet(game, pad): gives the game's button to that pad button (the button that had it takes the old one).
@@ -162,7 +167,9 @@ void PadMapSet(int game, int pad);
 void PadMapReset();
 void PadMapCommit();
 void ShadersInstall(IDirect3DDevice9* dev);
-void ShadersPresent();
+void ShadersPresent(IDirect3DDevice9* dev); void SamplersFull(IDirect3DDevice9* d, bool full); void SamplersReset();
+extern bool g_turned;                                          // the scene's depth is kept turned round, 1 near and 0 far (shaders.cpp)
+void TurnedCamera(IDirect3DDevice9* d, const float* fr);       // a camera for the scene: frustum (.., near, far, flat)
 void PostFxCaptureStart(bool plain = false);
 void PostFxCapture(IDirect3DDevice9* dev);
 void PostFxAaNow(IDirect3DDevice9* dev);        // the world is drawn, the HUD is not: anti-aliasing and the mod's effects

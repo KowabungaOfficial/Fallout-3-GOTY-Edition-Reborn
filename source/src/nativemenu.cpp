@@ -57,9 +57,10 @@ static void Build() {
     OnOff("Show Frame Rate", PG_GRAPHICS, I(showFps));
     Add("Overall Look", PG_GRAPHICS, kLook, false, false, three, {"Original", "Improved", "Custom"});
     // Detail
-    Add("Objects", PG_DETAIL, I(distObjects), false, three, dist); Add("Characters", PG_DETAIL, I(distActors), false, three, dist); Add("Items", PG_DETAIL, I(distItems), false, three, dist);
-    Add("Land", PG_DETAIL, I(distLand), false, three, dist); Add("Trees", PG_DETAIL, I(distTrees), false, three, dist); Add("Grass", PG_DETAIL, I(distGrass), false, three, dist);
-    Add("Lights", PG_DETAIL, I(distLights), false, three, dist);
+    const std::vector<const char*> full = {"Original", "Far", "Maximum"};
+    Add("Objects", PG_DETAIL, I(distObjects), false, three, full); Add("Characters", PG_DETAIL, I(distActors), false, three, full); Add("Items", PG_DETAIL, I(distItems), false, three, full);
+    Add("Land", PG_DETAIL, I(distLand), false, three, full); Add("Trees", PG_DETAIL, I(distTrees), false, three, full); Add("Grass", PG_DETAIL, I(distGrass), false, three, full);
+    Add("Lights", PG_DETAIL, I(distLights), false, three, full);
     Add("Grass Density", PG_DETAIL, I(grassDensity), false, three, {"Original", "Dense", "Densest"});
     Add("Bullet Holes, Blood", PG_DETAIL, I(decals), false, three, {"Original", "More", "Most"});
     Add("Water", PG_DETAIL, I(water), true, {0, 1}, {"Original", "High"});
@@ -74,11 +75,11 @@ static void Build() {
     Add("Ambient Occlusion", PG_SHADOWS, I(ao), false, three, {"Off", "Medium", "High"});
     Steps("Occlusion Strength", PG_SHADOWS, F(aoStrength), 0.25f, 2.f, 0.25f, "%.0f%%", 100);
     // Effects
-    OnOff("Motion Blur", PG_EFFECTS, I(motionBlur)); OnOff("Depth of Field", PG_EFFECTS, I(dof)); OnOff("Hit Blur", PG_EFFECTS, I(radialBlur)); OnOff("Bloom", PG_EFFECTS, I(bloom));
+    OnOff("Motion Blur", PG_EFFECTS, I(motionBlur)); OnOff("Depth of Field", PG_EFFECTS, I(dof)); OnOff("Hit Blur", PG_EFFECTS, I(radialBlur)); OnOff("Drink/Rad Blur", PG_EFFECTS, I(drinkBlur)); OnOff("Bloom", PG_EFFECTS, I(bloom));
     { std::vector<float> v; std::vector<const char*> n; for (int i = 0; i <= 10; ++i) { v.push_back(i * 0.1f); n.push_back(i ? Text("%.0f%%", i * 10) : "Off"); }
       Add("Soft Highlights", PG_EFFECTS, F(highlights), false, v, n); Add("Surface Shine", PG_EFFECTS, F(shine), false, v, n); }
     OnOff("Eye Adaptation", PG_EFFECTS, I(eyeAdapt)); OnOff("Color Tint", PG_EFFECTS, I(tint)); OnOff("Color Grading", PG_EFFECTS, I(colorGrade)); OnOff("Fog Outdoors", PG_EFFECTS, I(fog)); OnOff("Fog Indoors", PG_EFFECTS, I(fogIndoors)); OnOff("Heat Haze", PG_EFFECTS, I(heat));
-    OnOff("Sun Glare", PG_EFFECTS, I(sunGlare)); OnOff("Sun Rays", PG_EFFECTS, I(sunbeams)); OnOff("Blood on Screen", PG_EFFECTS, I(screenBlood)); OnOff("Camera Shake", PG_EFFECTS, I(cameraShake));
+    OnOff("Sun Glare", PG_EFFECTS, I(sunGlare)); OnOff("Sun Rays", PG_EFFECTS, I(sunbeams)); OnOff("Blood on Screen", PG_EFFECTS, I(screenBlood)); OnOff("Camera Shake", PG_EFFECTS, I(cameraShake)); OnOff("Lighting Fixes", PG_EFFECTS, I(fixLight));
     // Picture
     Steps("Sharpening", PG_PICTURE, F(sharpen), 0.f, 1.f, 0.1f, "%.0f%%", 100);
     OnOff("Vignette", PG_PICTURE, I(vignetteOn)); OnOff("Film Grain", PG_PICTURE, I(grainOn)); OnOff("Chromatic Aberr.", PG_PICTURE, I(chromaOn));

@@ -49,7 +49,9 @@ static void PaceFrame() {
     s_nextFrame = target;
 }
 // Each Present, before the picture is handed over.
+void FixesFrame();
 void PatchesFrame() {
+    FixesFrame();
     LARGE_INTEGER now; QueryPerformanceCounter(&now);
     static int fast = 0;                   // VSync does not hold back a window nobody sees: the limiter helps out then
     if (s_lastPresent && (now.QuadPart - s_lastPresent) * TargetFps() * 10 < s_qpf.QuadPart * 6) fast = std::min(fast + 1, 60); else fast = std::max(fast - 4, 0);
@@ -125,7 +127,8 @@ template <class T> static void Set(volatile T& r, T v) {
     if (!o) { Own n = {a, (int)sizeof(T), 0, 0}; T w = r; memcpy(&n.was, &w, sizeof(T)); s_own.push_back(n); o = &s_own.back(); }
     memcpy(&o->now, &v, sizeof(T)); r = v;
 }
-template <class T, class U> static void Level(volatile T& r, int level, U far, U very) { Set(r, level <= 0 ? Was(r) : std::max(Was(r), (T)(level == 1 ? far : very))); }
+// (not "far": Windows' headers make that word vanish)
+template <class T, class U> static void Level(volatile T& r, int level, U one, U two) { Set(r, level <= 0 ? Was(r) : std::max(Was(r), (T)(level == 1 ? one : two))); }
 static void (__cdecl* o_SaveIni)();
 static void __cdecl Hk_SaveIni() {
     for (auto& o : s_own) { memcpy(&o.now, (void*)(uintptr_t)o.at, o.size); memcpy((void*)(uintptr_t)o.at, &o.was, o.size); }
@@ -146,7 +149,7 @@ void EngineApply(bool start) {
         s_msaa = s.aaMode >= 9 ? 1 << (s.aaMode - 8) : 0;
         Set(cfg::iMultiSample, s_msaa);
         Set(cfg::iWaterMultiSamples, s.msaaWater ? s_msaa : 0); Set(cfg::bTransparencyMultisampling, (uint8_t)(s_msaa && s.msaaAlpha));
-        Set(cfg::iMaxAnisotropy, s.aniso); Set(cfg::iTexMipMapSkip, 0);
+        Set(cfg::iMaxAnisotropy, s.aniso); Set(cfg::iTexMipMapSkip, 0); Set(cfg::iTexMipMapMinimum, 0); Set(cfg::uiEGTClampSize, 50u);   // textures in full, and all parts of a made face's colors
         Set(cfg::iPresentInterval, s.vsync ? 1 : 0);
         cfg::bAllow30Shaders = 1; cfg::bDoHighDynamicRange = 1; cfg::bUseBlurShader = 0;
         cfg::bUseRefractionShader = 1; cfg::bImageSpaceEffects = 1; cfg::bAllow20HairShader = 1;
@@ -166,24 +169,34 @@ void EngineApply(bool start) {
         if (s.skipIntro || GetEnvironmentVariableW(L"F3R_LOAD", nullptr, 0)) { for (uint32_t a : {0x1079ef4u, 0x1079f04u}) At<char*>(a + 4) = s_none;   // not sIntroMovie: the story's film at the start of a new game
             cfg::bPreloadIntroSequence = 0; }
     }
-    // distances: the launcher's Ultra is the game's own; the engine takes more
-    Level(cfg::fLODFadeOutMultObjects, s.distObjects, 25.f, 40.f); Level(cfg::fLODFadeOutMultActors, s.distActors, 25.f, 40.f); Level(cfg::fLODFadeOutMultItems, s.distItems, 25.f, 40.f);
-    Level(cfg::fObjectLODMax, s.distObjects, 25.f, 40.f); Level(cfg::fActorLODMax, s.distActors, 25.f, 40.f); Level(cfg::fItemLODMax, s.distItems, 25.f, 40.f);
-    At<float>(0x1067af8) = cfg::fLODFadeOutMultObjects; At<float>(0x1067b00) = cfg::fLODFadeOutMultActors; At<float>(0x1067afc) = cfg::fLODFadeOutMultItems;
-    Level(cfg::fBlockLoadDistance, s.distLand, 180000.f, 250000.f); Level(cfg::fBlockLoadDistanceLow, s.distLand, 75000.f, 110000.f); Level(cfg::fSplitDistanceMult, s.distLand, 2.2f, 3.f);
-    Level(cfg::fHighBlockLoadDistanceLow, s.distLand, 75000.f, 110000.f);
-    Level(cfg::fTreeLoadDistance, s.distTrees, 65000.f, 100000.f); Level(cfg::fHighTreeLoadDistance, s.distTrees, 65000.f, 100000.f);
-    Level(cfg::fGrassStartFadeDistance, s.distGrass, 9000.f, 12000.f); Level(cfg::fGrassMaxStartFadeDistance, s.distGrass, 9000.f, 12000.f); Level(cfg::fGrassFadeRange, s.distGrass, 2000.f, 3000.f);
+    // distances: the launcher's Ultra is the game's own; the engine takes more. "Maximum" is all there is: everything the
+    // engine has loaded is drawn, and in full, whatever its distance.
+    Level(cfg::fLODFadeOutMultObjects, s.distObjects, 25.f, 100.f); Level(cfg::fLODFadeOutMultActors, s.distActors, 25.f, 100.f); Level(cfg::fLODFadeOutMultItems, s.distItems, 25.f, 100.f);
+    Level(cfg::fObjectLODMax, s.distObjects, 25.f, 100.f); Level(cfg::fActorLODMax, s.distActors, 25.f, 100.f); Level(cfg::fItemLODMax, s.distItems, 25.f, 100.f);
+    // the values in use, one for each kind of thing (the engine fills them in at the start only)
+    for (uint32_t a : {0x1067af4u, 0x1067af8u, 0x1067b04u, 0x1067b08u, 0x1067b14u}) At<float>(a) = cfg::fLODFadeOutMultObjects;
+    At<float>(0x1067b00) = cfg::fLODFadeOutMultActors; At<float>(0x1067afc) = cfg::fLODFadeOutMultItems;
+    Level(cfg::fLodDistance, s.distActors, 750.f, 3000.f); Level(cfg::fTalkingDistance, s.distActors, 1250.f, 4000.f);      // faces: looks and blinking, lips
+    Level(cfg::fBlockLoadDistance, s.distLand, 180000.f, 400000.f); Level(cfg::fBlockLoadDistanceLow, s.distLand, 75000.f, 180000.f); Level(cfg::fSplitDistanceMult, s.distLand, 2.2f, 5.f);
+    Level(cfg::fHighBlockLoadDistanceLow, s.distLand, 75000.f, 180000.f);
+    Level(cfg::fTreeLoadDistance, s.distTrees, 65000.f, 200000.f); Level(cfg::fHighTreeLoadDistance, s.distTrees, 65000.f, 200000.f);
+    Set(cfg::bForceFullLOD, (uint8_t)(s.distTrees >= 2 || Was(cfg::bForceFullLOD)));
+    if (uint8_t* trees = At<uint8_t*>(0x1073c1c)) trees[0x1b] = cfg::bForceFullLOD;                       // near trees: all their leaves and branches
+    Level(cfg::fGrassStartFadeDistance, s.distGrass, 9000.f, 16000.f); Level(cfg::fGrassMaxStartFadeDistance, s.distGrass, 9000.f, 16000.f); Level(cfg::fGrassFadeRange, s.distGrass, 2000.f, 3000.f);
     Set(cfg::iMinGrassSize, s.grassDensity <= 0 ? Was(cfg::iMinGrassSize) : s.grassDensity == 1 ? 60 : 40);
-    Level(cfg::fLightLODStartFade, s.distLights, 7000.f, 12000.f); Level(cfg::fLightLODMaxStartFade, s.distLights, 7000.f, 12000.f); Level(cfg::fLightLODRange, s.distLights, 1000.f, 1500.f);
-    Level(cfg::fSpecularLODStartFade, s.distLights, 5000.f, 10000.f); Level(cfg::fSpecularLODMaxStartFade, s.distLights, 5000.f, 10000.f); Level(cfg::fSpecularLODRange, s.distLights, 800.f, 1500.f);
-    Level(cfg::fEnvMapLOD1, s.distLights, 4000.f, 8000.f); Level(cfg::fEnvMapLOD2, s.distLights, 5000.f, 10000.f);
+    Set(cfg::iMaxGrassTypesPerTexure, s.grassDensity >= 2 ? std::max(Was(cfg::iMaxGrassTypesPerTexure), 8) : Was(cfg::iMaxGrassTypesPerTexure));
+    Level(cfg::fLightLODStartFade, s.distLights, 7000.f, 20000.f); Level(cfg::fLightLODMaxStartFade, s.distLights, 7000.f, 20000.f); Level(cfg::fLightLODRange, s.distLights, 1000.f, 1500.f);
+    Level(cfg::fSpecularLODStartFade, s.distLights, 5000.f, 20000.f); Level(cfg::fSpecularLODMaxStartFade, s.distLights, 5000.f, 20000.f); Level(cfg::fSpecularLODRange, s.distLights, 800.f, 1500.f);
+    Level(cfg::fEnvMapLOD1, s.distLights, 4000.f, 20000.f); Level(cfg::fEnvMapLOD2, s.distLights, 5000.f, 21000.f);
+    Level(cfg::fEyeEnvMapLOD1, s.distLights, 750.f, 3000.f); Level(cfg::fEyeEnvMapLOD2, s.distLights, 1200.f, 4000.f);
     At<float>(0x116f234) = cfg::fLightLODStartFade; At<float>(0x116f238) = cfg::fLightLODStartFade + cfg::fLightLODRange;
     At<float>(0x116f244) = cfg::fSpecularLODStartFade; At<float>(0x116f248) = cfg::fSpecularLODStartFade + cfg::fSpecularLODRange;
+    At<float>(0x116f24c) = cfg::fEnvMapLOD1; At<float>(0x116f250) = cfg::fEnvMapLOD2; At<float>(0x116f254) = cfg::fEyeEnvMapLOD1; At<float>(0x116f258) = cfg::fEyeEnvMapLOD2;
     // decals (bullet holes, blood): more of them, for longer, from further away
     Level(cfg::iMaxDecalsPerFrame, s.decals, 30, 60); Level(cfg::uMaxDecals, s.decals, 400u, 1000u); Level(cfg::fDecalLifetime, s.decals, 60.f, 300.f);
-    Level(cfg::iMaxSkinDecalsPerFrame, s.decals, 6, 10); Level(cfg::uMaxSkinDecals, s.decals, 60u, 120u); Level(cfg::uMaxSkinDecalPerActor, s.decals, 8u, 15u);
+    Level(cfg::iMaxSkinDecalsPerFrame, s.decals, 6, 10);
     Level(cfg::fDecalLOD0, s.decals, 2000.f, 4000.f); Level(cfg::fDecalLOD1, s.decals, 2500.f, 5000.f); Level(cfg::fDecalLOD2, s.decals, 3500.f, 7000.f);
+    At<float>(0x116f25c) = cfg::fDecalLOD1; At<float>(0x116f260) = cfg::fDecalLOD2; if (At<int>(0xf66f00) != -1) At<int>(0xf66f00) = (int)cfg::uMaxDecals;      // the values in use
     // people's shadows
     const int none = s.shadows ? 0 : 1;
     Set(cfg::iActorShadowCountExt, none ? 0 : s.shadowCount <= 0 ? Was(cfg::iActorShadowCountExt) : std::max(Was(cfg::iActorShadowCountExt), s.shadowCount == 1 ? 10 : 16));
@@ -200,7 +213,7 @@ void EngineApply(bool start) {
     Set(cfg::fXenonHorizLookSpeed, Was(cfg::fXenonHorizLookSpeed) * s.camSensX); Set(cfg::fXenonVertLookSpeed, Was(cfg::fXenonVertLookSpeed) * s.camSensY);
     Set(At<float>(0x1179418), s.fixAudio ? 0.f : Was(At<float>(0x1179418)));      // fFilterdBAttenuation: what is filtered (radios, distance) is made this much quieter
     // single effects
-    Set(cfg::bDoMotionBlur, (uint8_t)(s.motionBlur != 0)); Set(cfg::bDoDepthOfField, (uint8_t)(s.dof != 0)); Set(cfg::bDoRadialBlur, (uint8_t)(s.radialBlur != 0));
+    Set(cfg::bDoMotionBlur, (uint8_t)(s.motionBlur != 0)); Set(cfg::bDoDepthOfField, (uint8_t)(s.dof != 0));      // the blur of hits and drinks: blur.cpp
     cfg::bUseSunbeams = 0;                               // a pass Bethesda left unfinished: it blends old pictures together
 }
 void PatchesUpdate() { EngineApply(false); }
@@ -297,7 +310,7 @@ static SetCamera_t o_SetCamera;
 static volatile LONG s_camLog = 0;
 void CamLogNow() { s_camLog = 1; }
 volatile LONG g_inWorld = 0;
-bool SceneTargetNow(IDirect3DDevice9* d);
+bool SceneTargetNow(IDirect3DDevice9* d); void FixHandLights();
 static void __fastcall Hk_SetCamera(uint8_t* r, void* e, float* pos, float* dir, float* up, float* right, float* fr, float* vp) {
     IDirect3DDevice9* dev = *(IDirect3DDevice9**)(r + 0x288);
     const bool screen = pos[0] == 0.f && pos[1] == 0.f && pos[2] == 1.f && dir[2] < -0.999f;       // the camera of full-screen passes
@@ -307,8 +320,9 @@ static void __fastcall Hk_SetCamera(uint8_t* r, void* e, float* pos, float* dir,
             const float w = (fr[1] - fr[0]) * 0.5f * jx, h = (fr[2] - fr[3]) * 0.5f * jy;
             f[0] -= w; f[1] -= w; f[2] -= h; f[3] -= h;
         } else jx = jy = 0;
+        TurnedCamera(dev, fr);
         o_SetCamera(r, e, pos, dir, up, right, f, vp);
-        SceneCamera(dev, r, pos, fr, jx, jy);
+        SceneCamera(dev, r, pos, fr, jx, jy); FixHandLights();
     } else o_SetCamera(r, e, pos, dir, up, right, fr, vp);
     if (s_camLog == 2) {
         IDirect3DDevice9* d = *(IDirect3DDevice9**)(r + 0x288); D3DVIEWPORT9 v = {}; D3DSURFACE_DESC sd = {}; IDirect3DSurface9* rt = nullptr;
@@ -321,7 +335,7 @@ static void __fastcall Hk_SetCamera(uint8_t* r, void* e, float* pos, float* dir,
 static void __cdecl Hk_Interface(uint32_t a, uint32_t b) {
     uint8_t* r = At<uint8_t*>(0x108f048);
     IDirect3DDevice9* dev = r ? *(IDirect3DDevice9**)(r + 0x288) : nullptr;
-    if (dev) { SceneFinish(dev); PostFxAaNow(dev); }
+    if (dev) { SceneFinish(dev); PostFxAaNow(dev); SamplersFull(dev, false); }
     ((void (__cdecl*)(uint32_t, uint32_t))0x6192a0)(a, b);
 }
 void CamLogFrame() { if (s_camLog == 2) s_camLog = 0; else if (s_camLog == 1) s_camLog = 2; }
@@ -385,7 +399,7 @@ static void __fastcall Hk_ReflectA(void* w, void*, void* cam) { if (!WaterHidden
 static void __fastcall Hk_ReflectB(void* w, void*, void* cam) { if (!WaterHidden()) ((void (__thiscall*)(void*, void*))0x497d30)(w, cam); }
 bool WaterCopyHidden();
 static void __fastcall Hk_WaterCopy(void* fx, void*, uint32_t what, void* r, void* from, void* to, uint32_t a, uint32_t b) { if (!WaterCopyHidden()) ((void (__thiscall*)(void*, uint32_t, void*, void*, void*, uint32_t, uint32_t))0xb1d860)(fx, what, r, from, to, a, b); }
-void DiagInstall(); void WindowInstall(); void InputInstall(); void SoundInstall();
+void DiagInstall(); void WindowInstall(); void InputInstall(); void SoundInstall(); void AuditInstall(); void BlurInstall(); void FixesInstall(); void FixesFrame(); void FixHandLights();
 static DWORD s_early = 0;
 void EngineEarly() { s_early = WriteCall(0x6ee5ba, 0x48fee0, (void*)&Hk_LauncherCheck, "Start-up"); }
 void EngineInstall() {
@@ -415,7 +429,7 @@ void EngineInstall() {
     GameCodeHook((void*)0x6ecba0, (void*)&Hk_World, (void**)&o_World, "the world's picture");
     if (g_cfg.fixCrashes) WriteCall(0x6eed57, 0x61aef0, (void*)&Hk_Quit, "Quitting");
     WriteCall(0x6ed87f, 0x6192a0, (void*)&Hk_Interface, "Before the HUD");
-    DiagInstall(); WindowInstall(); InputInstall(); SoundInstall(); NativeMenuInstall(); SavesInstall();
+    DiagInstall(); WindowInstall(); InputInstall(); SoundInstall(); BlurInstall(); FixesInstall(); AuditInstall(); NativeMenuInstall(); SavesInstall();
 }
 // A line for the game's console (debug remote), run as the console itself does (0x62C78A), on the game's thread.
 bool ConsoleRun(const char* line) {

@@ -41,7 +41,11 @@ O Place(float4 v, float4 q) {
     o.pos = float4(dot(M[0], v), dot(M[1], v), dot(M[2], v), dot(M[3], v));
     o.cur = float4(o.pos.xy - cJ.xy * o.pos.w, o.pos.zw);
     o.prev = float4(dot(Q[0], q), dot(Q[1], q), dot(Q[2], q), dot(Q[3], q));
-    o.pos.z -= max(o.pos.w - o.pos.z, 0.0) * 0.004 + o.pos.w * 6e-7;      // a little nearer: the depth test only leaves out what is behind something
+    o.pos.z -= max(o.pos.w - o.pos.z, 0.0) * 0.004 + o.pos.w * 6e-7;
+#ifdef TURNED
+    o.pos.z = o.pos.w - o.pos.z;
+#endif
+         // a little nearer: the depth test only leaves out what is behind something
     return o;
 }
 )";
@@ -109,7 +113,7 @@ sampler2D sZ : register(s0);     // the scene's depth
 float4 cS : register(c0);        // width / 2, -height / 2, depth scale (the hands are kept in front of everything)
 float4 cZ : register(c1);        // a pixel of the depth picture
 float4 main(float4 c : TEXCOORD0, float4 q : TEXCOORD1, float2 at : VPOS) : COLOR {
-    float z = cS.z * c.z / c.w, s = tex2Dlod(sZ, float4((at + 0.5) * cZ.xy, 0, 0)).r;      // only what is to be seen: not behind something, not where a blade's or a leaf's picture has a hole
+    float z = cS.z * c.z / c.w, s = DEPTH(tex2Dlod(sZ, float4((at + 0.5) * cZ.xy, 0, 0)).r);      // only what is to be seen: not behind something, not where a blade's or a leaf's picture has a hole
     clip(max((1.0 - s) * 0.003, 4e-7) - abs(z - s));
     float2 m = q.w > 0.001 ? (q.xy / q.w - c.xy / c.w) * cS.xy : 1e4;
     return float4(m, 1.0 - cS.z * q.z / q.w, 1.0 - cS.z * c.z / c.w);
@@ -126,7 +130,7 @@ static bool Ready(IDirect3DDevice9* d) {
     const bool was = g_modDraw; g_modDraw = true;
     bool ok = PixelShaderCode(kPs, c) && SUCCEEDED(d->CreatePixelShader((const DWORD*)c.data(), &s_ps));
     const std::string code[MK_N] = {kVsRigid, kVsBones, kVsBranch, kVsLeaf, std::string("#define GRASS 0\n") + kVsGrass, std::string("#define GRASS 1\n") + kVsGrass, std::string("#define GRASS 2\n") + kVsGrass};
-    for (int k = 0; k < MK_N && ok; ++k) ok = VertexShaderCode(kVsHead + code[k], c) && SUCCEEDED(d->CreateVertexShader((const DWORD*)c.data(), &s_vs[k]));
+    for (int k = 0; k < MK_N && ok; ++k) ok = VertexShaderCode((g_turned ? "#define TURNED\n" : "") + std::string(kVsHead) + code[k], c) && SUCCEEDED(d->CreateVertexShader((const DWORD*)c.data(), &s_vs[k]));
     g_modDraw = was;
     if (!ok) { s_failed = true; Log("Motion for TAA: its shaders failed, so moving things go by the camera's motion"); return false; }
     Log("Motion for TAA: people, moving objects and the weapon have motion of their own");
@@ -307,7 +311,7 @@ void MotionFlush(IDirect3DDevice9* d, IDirect3DTexture9* depth, UINT tw, UINT th
     const bool test = ds && dd.Width >= md.Width && dd.Height >= md.Height && (g_motionOff & 16) == 0;
     d->SetRenderTarget(0, rt); d->SetDepthStencilSurface(nullptr);
     if (clear) d->Clear(0, nullptr, D3DCLEAR_TARGET, 0, 1.f, 0);
-    if (test) { d->SetDepthStencilSurface(ds); d->SetRenderState(D3DRS_ZENABLE, TRUE); d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE); d->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL); }
+    if (test) { d->SetDepthStencilSurface(ds); d->SetRenderState(D3DRS_ZENABLE, TRUE); d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE); d->SetRenderState(D3DRS_ZFUNC, g_turned ? D3DCMP_GREATEREQUAL : D3DCMP_LESSEQUAL); }
     if (ds) ds->Release();
     d->SetTexture(0, depth);
     d->SetPixelShader(s_ps);
@@ -316,8 +320,8 @@ void MotionFlush(IDirect3DDevice9* d, IDirect3DTexture9* depth, UINT tw, UINT th
     for (Wait& w : s_wait) {
         if (hand != (int)w.hands) {
             hand = w.hands;
-            const D3DVIEWPORT9 v = {0, 0, md.Width, md.Height, 0.f, hand ? 0.5f : 1.f}; d->SetViewport(&v);
-            const float pk[4] = {md.Width * 0.5f, md.Height * -0.5f, v.MaxZ, 0}; d->SetPixelShaderConstantF(0, pk, 1);
+            const float deep = hand ? 0.5f : 1.f; const D3DVIEWPORT9 v = {0, 0, md.Width, md.Height, g_turned ? 1.f - deep : 0.f, g_turned ? 1.f : deep}; d->SetViewport(&v);
+            const float pk[4] = {md.Width * 0.5f, md.Height * -0.5f, deep, 0}; d->SetPixelShaderConstantF(0, pk, 1);
         }
         float k[9][4] = {};
         memcpy(k[0], w.now, 64); memcpy(k[4], w.then, 64); k[8][0] = jit[0]; k[8][1] = jit[1];

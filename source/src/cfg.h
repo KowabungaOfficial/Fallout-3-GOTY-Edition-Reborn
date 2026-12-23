@@ -165,4 +165,8 @@ static float volatile& fNoLODFarDistanceMax = *(float volatile*)0x116d9d0;   // 
 static float volatile& fNearDistance = *(float volatile*)0x116d9e8;   // Display
 static float volatile& fNoLODFarDistanceMin = *(float volatile*)0x116d9c4;   // Display
 static uint8_t volatile& bTreeTops = *(uint8_t volatile*)0x1073d7c;   // HAVOK
+static float volatile& fTalkingDistance = *(float volatile*)0x1073b44;   // LOD
+static uint32_t volatile& uiEGTClampSize = *(uint32_t volatile*)0x1073a6c;   // General
+static uint32_t volatile& uExterior_Cell_Buffer = *(uint32_t volatile*)0x106cb70;   // General
+static int32_t volatile& iGrassDensityEvalSize = *(int32_t volatile*)0x1071494;   // Grass
 }

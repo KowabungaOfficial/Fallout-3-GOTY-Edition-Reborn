@@ -26,4 +26,13 @@ if [ ! -f sdl3/lib/libSDL3.a ]; then
 fi
 [ -f ogg/src/framing.c ] || git clone -q --branch v1.3.5 --depth 1 https://github.com/xiph/ogg.git ogg
 [ -f vorbis/lib/vorbisfile.c ] || git clone -q --branch v1.3.7 --depth 1 https://github.com/xiph/vorbis.git vorbis
+# zlib-ng (zlib license), a static library
+if [ ! -f zlibng/lib/libz-ng.a ]; then
+  git clone -q --branch 2.3.3 --depth 1 https://github.com/zlib-ng/zlib-ng.git zlibng-src
+  printf 'set(CMAKE_SYSTEM_NAME Windows)\nset(CMAKE_SYSTEM_PROCESSOR i686)\nset(CMAKE_C_COMPILER i686-w64-mingw32-gcc)\nset(CMAKE_RC_COMPILER i686-w64-mingw32-windres)\n' > zlibng-src/mingw.cmake
+  cmake -S zlibng-src -B zlibng-src/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$(pwd)/zlibng-src/mingw.cmake" -DBUILD_SHARED_LIBS=OFF -DZLIB_COMPAT=OFF \
+    -DZLIB_ENABLE_TESTS=OFF -DBUILD_TESTING=OFF -DWITH_GTEST=OFF -DWITH_GZFILEOP=OFF -DCMAKE_C_FLAGS="-mincoming-stack-boundary=2 -mstackrealign"
+  cmake --build zlibng-src/build && mkdir -p zlibng/lib zlibng/include
+  cp zlibng-src/build/libz-ng.a zlibng/lib/ && cp zlibng-src/build/zlib-ng.h zlibng-src/build/zconf-ng.h zlibng-src/build/zlib_name_mangling-ng.h zlibng/include/ && rm -r zlibng-src
+fi
 echo "deps ready"

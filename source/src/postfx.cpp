@@ -597,7 +597,7 @@ float4 cS3 : register(c11);
 float4 cM2 : register(c12);    // two frames ago usable, difference that counts as change, share of the local contrast added per pixel of motion
 float3 C(float2 uv) { return tex2Dlod(s0, float4(uv, 0, 0)).rgb; }
 float3 H(float2 uv) { return tex2Dlod(s1, float4(uv, 0, 0)).rgb; }
-float D(float2 uv) { return tex2Dlod(s2, float4(uv, 0, 0)).r; }
+float D(float2 uv) { return DEPTH(tex2Dlod(s2, float4(uv, 0, 0)).r); }
 float P(float2 uv) { return tex2Dlod(s3, float4(uv, 0, 0)).r; }
 float W(float2 uv) { float4 w = tex2Dlod(s5, float4(uv, 0, 0)); return max(max(w.x, w.y), max(w.z, w.w)); }
 float3 ToY(float3 c) { return float3(dot(c, float3(0.25, 0.5, 0.25)), dot(c, float3(0.5, 0, -0.5)), dot(c, float3(-0.25, 0.5, -0.25))); }
@@ -768,7 +768,7 @@ float4 cC : register(c8);      // least new frame's weight on things that move, 
 float3 C(float2 uv) { return tex2Dlod(s0, float4(uv, 0, 0)).rgb; }
 float3 H(float2 uv) { return tex2Dlod(s1, float4(uv, 0, 0)).rgb; }
 float4 cU : register(c9);      // the screen's part of the depth picture
-float D(float2 uv) { return 1.0 - tex2Dlod(s2, float4(uv * cU.xy, 0, 0)).r; }
+float D(float2 uv) { return NEARNESS(tex2Dlod(s2, float4(uv * cU.xy, 0, 0)).r); }
 float P(float2 uv) { return tex2Dlod(s3, float4(uv, 0, 0)).r; }
 float L(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
 float3 ToY(float3 c) { return float3(dot(c, float3(0.25, 0.5, 0.25)), dot(c, float3(0.5, 0, -0.5)), dot(c, float3(-0.25, 0.5, -0.25))); }
@@ -1036,8 +1036,14 @@ static void CacheWrite(uint64_t key, const void* p, size_t n) {
     CloseHandle(f);
     if (!ok || !MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) DeleteFileW(tmp.c_str());
 }
+// Shaders read the scene's depth with DEPTH(...): 0 near, 1 far, however it is kept (see g_turned); NEARNESS(...) is 1 - that.
+static std::string WithDepth(const std::string& src) {
+    if (src.find("DEPTH(") == std::string::npos && src.find("NEARNESS(") == std::string::npos) return src;
+    return (g_turned ? "#define DEPTH(d) (1.0 - (d))\n#define NEARNESS(d) (d)\n" : "#define DEPTH(d) (d)\n#define NEARNESS(d) (1.0 - (d))\n") + src;
+}
 // the bytecode for a shader: from the cache, or compiled now (and kept)
-static bool ShaderCode(const std::string& src, const char* profile, std::vector<uint8_t>& out) {
+static bool ShaderCode(const std::string& given, const char* profile, std::vector<uint8_t>& out) {
+    const std::string src = WithDepth(given);
     uint64_t key = ShaderKey(src, profile);
     if (CacheRead(key, out)) return true;
     DWORD t0 = GetTickCount();
@@ -1067,7 +1073,7 @@ static bool ShaderLater(IDirect3DDevice9* dev, ShaderJob& j, const std::string& 
     if (*out) return true;
     if (j.state == 0) {
         std::vector<uint8_t> code;
-        if (CacheRead(ShaderKey(src, "ps_3_0"), code)) {
+        if (CacheRead(ShaderKey(WithDepth(src), "ps_3_0"), code)) {
             if (FAILED(dev->CreatePixelShader((const DWORD*)code.data(), out))) *out = nullptr;
             return *out != nullptr;
         }
@@ -1373,7 +1379,7 @@ static bool AaRun(IDirect3DDevice9* dev, IDirect3DTexture9* src, IDirect3DSurfac
                 IDirect3DSurface9* q = nullptr; src->GetSurfaceLevel(0, &q); RecSave(dev, q, D3DFMT_A8R8G8B8, 4, false); q->Release();
                 static IDirect3DTexture9* full = nullptr; static IDirect3DPixelShader9* ps = nullptr;
                 if (!full) dev->CreateTexture(w, h, 1, D3DUSAGE_RENDERTARGET, D3DFMT_R32F, D3DPOOL_DEFAULT, &full, nullptr);
-                SmaaPS(dev, "sampler2D s2 : register(s2); float4 cU : register(c9); float4 main(float2 uv : TEXCOORD0) : COLOR { return tex2Dlod(s2, float4(uv * cU.xy, 0, 0)).r; }", &ps);
+                SmaaPS(dev, "sampler2D s2 : register(s2); float4 cU : register(c9); float4 main(float2 uv : TEXCOORD0) : COLOR { return DEPTH(tex2Dlod(s2, float4(uv * cU.xy, 0, 0)).r); }", &ps);
                 full->GetSurfaceLevel(0, &q); dev->SetRenderTarget(0, q); dev->SetVertexShader(s_smVsCopy); dev->SetPixelShader(ps); dev->SetVertexShaderConstantF(0, half, 1);
                 const float u[4] = {s_tsDepthU, s_tsDepthV, 0, 0}; dev->SetPixelShaderConstantF(9, u, 1); dev->SetTexture(2, s_tsDepth); SmaaSampler(dev, 2, false, FALSE); SmaaQuad(dev); dev->SetTexture(2, nullptr);
                 RecSave(dev, q, D3DFMT_R32F, 4, false); q->Release();
@@ -1662,7 +1668,7 @@ static bool AaOnBackBuffer(IDirect3DDevice9* dev, IDirect3DSurface9* rt, const c
     // TAA draws into its history first, so it can read the picture itself when that is a texture
     IDirect3DTexture9* own = nullptr; IDirect3DBaseTexture9* bt = nullptr;
     if (mode == 8 && !there && SUCCEEDED(rt->GetContainer(IID_IDirect3DBaseTexture9, (void**)&bt)) && bt) { if (bt->GetType() == D3DRTYPE_TEXTURE) own = (IDirect3DTexture9*)bt; else bt->Release(); }
-    { static int said = 0; const int now = own || there ? 1 : 2; if (mode == 8 && s_smPsTaa && said != now) { said = now; Log("TAA: the picture is %s", now == 1 ? "read where it is" : "copied"); } }
+    { static int said = 0; const int now = own || there ? 1 : 2; if (g_cfg.dbgRemote && mode == 8 && s_smPsTaa && said != now) { said = now; Log("TAA: the picture is %s", now == 1 ? "read where it is" : "copied"); } }
     struct Rel { IDirect3DTexture9* t; ~Rel() { if (t) t->Release(); } } rel{own};
     if (!there && !ColorTexture(dev, rd)) return false;
     // Temporal SMAA's and TAA's shaders are made in the background the first time (see ShaderLater): until then

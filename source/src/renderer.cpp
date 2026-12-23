@@ -15,7 +15,7 @@ void RendererInit(IDirect3DDevice9* dev, HWND hwnd) {
 void RendererLost() {
     if (s_sb) { s_sb->Release(); s_sb = nullptr; }
     PostFxLost(); { void WaterLost(); WaterLost(); }
-    SceneLost();
+    SceneLost(); SamplersReset();
     MenuLost();
 }
 
@@ -29,7 +29,7 @@ void RendererFrame(IDirect3DDevice9* dev) {
     { void RendererShowsPictures(); RendererShowsPictures(); }
     InputFrame(); { void WindowFrame(); WindowFrame(); }
     AaPictureBack(dev);
-    ShadersPresent();
+    ShadersPresent(dev);
     if (dev->TestCooperativeLevel() != D3D_OK) return;
 
     if (!MenuDraws() && !g_cfg.dbgRemote) { PostFxAaPresent(dev); return; }                  // nothing of the mod's own to draw

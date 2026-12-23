@@ -2,14 +2,15 @@ Building Fallout 3 GOTY Edition Reborn
 ======================================
 Cross-compiled on Linux with MinGW-w64 (i686-w64-mingw32-g++, C++17).
 
-Dependencies (./get-deps.sh downloads the first five into deps/; build.sh
-also takes IMGUI, MH, SDL, OGG and VORBIS from the environment; SMAA is in
+Dependencies (./get-deps.sh downloads the first six into deps/; build.sh also
+takes IMGUI, MH, SDL, OGG, VORBIS and ZNG from the environment; SMAA is in
 src/smaa):
   Dear ImGui 1.91.9b   https://github.com/ocornut/imgui
   SDL 3.4.22 (static, i686)  https://github.com/libsdl-org/SDL
   MinHook (6c159f4)    https://github.com/TsudaKageyu/minhook
   libogg 1.3.5         https://github.com/xiph/ogg
   libvorbis 1.3.7      https://github.com/xiph/vorbis
+  zlib-ng 2.3.3        https://github.com/zlib-ng/zlib-ng
   DXVK 3.2.1           https://github.com/doitsujin/dxvk  (d3d9 only, built
                        separately; the built d3d9.dll is in
                        Fallout3Reborn/dxvk)
@@ -74,6 +75,33 @@ engine.cpp
                 with the mist models (FXMist and the like) are hidden.
   Files         the C runtime's table of open files (0x117A770) grows from 512
                 to 2048 entries.
+  Distances     level 2 of each ("Maximum") is what the engine can use at most;
+                the values it has copied at the start (0x1067AF4 to 0x1067B14,
+                0x116F234 to 0x116F260, 0xF66F00) are written along with the
+                settings, so a change shows at once.
+fixes.cpp       bugs of the engine itself.
+  Sunlight      0x580876 turns the sun's x round for its light, but not y. The
+                operand points at a value of the mod's that is.
+  Weapon's shine  the hands are drawn near the middle of the world; the engine
+                moves the lights along (0x116EFB8 +0x1E4), but not the eye
+                (0xAFBA40).
+  Light on land 0xB61670 takes the first three lights of a piece of land. One
+                close to the player changes places with the third.
+  Saves         0x5A1E00 notes for each shot who caused it and who had seen
+                him; 0x5A1CC0 completes such notes from a saved game.
+  Room for grass, for shadows  0x4FC970 and 0xADD8F0 make room once, for the
+                numbers set at that moment. A change while playing went past
+                it.
+  Values        kData: wrong ones in Fallout3.esm, replaced after loading and
+                only where the wrong one is still there.
+  Decompression the engine's inflate (0xB9BD50, 0xB9BE60, 0xB9D230) is
+                zlib-ng's. It is about a tenth faster.
+blur.cpp        image effects start at 0x4C2700; who asked for one tells its
+                kind (a hit, a drink or radiation, V.A.T.S.). While the sum of
+                all is worked out (0x4C2170) the blur of a kind that is off is
+                left out, its colors stay.
+audit.cpp       checks for tests: textures against their files, the texture
+                filter of each draw, what is drawn.
 scene.cpp       the world's depth while the game goes on to the hands: with TAA
                 they get the near half of its range instead of a cleared
                 buffer, the other modes keep a copy. Ambient occlusion (half
@@ -95,6 +123,13 @@ shaders.cpp     names the game's shaders (from shaderpackage), swaps its last
                 puts the ambient occlusion on as well. Soft Highlights is in
                 this pass too: past a start value, colours come ever slower
                 towards white.
+                Filter: every texture with smaller sizes that the world uses
+                gets the anisotropic one, whatever the engine asks for.
+                Depth: with Vulkan it is kept the other way round (1 near, 0
+                far) in floats, exact at any distance. The game's vertex
+                shaders get three more instructions for it, and the depth
+                test, the clear value, the viewport, the offsets and the
+                clipping planes are turned round while the scene is drawn.
 postfx.cpp      FXAA, SMAA, Temporal SMAA, TAA, the Picture page. With TAA the
                 game's last pass draws into a texture instead of the back
                 buffer. SMAA fills in what TAA has no history for, in squares
@@ -114,6 +149,8 @@ input.cpp       XInput calls 2 and 3 of the game, SDL pads, DirectInput. The
 buttons.cpp     the button pictures in Interface\Shared\InterfaceShared0.dds
                 are swapped when that texture is set.
 saves.cpp       copies of the autosave, before 0x6D5EE0 writes over it.
+                0x6D47A0 gives a save's path; it is a method and takes its
+                arguments off the stack itself.
 sound.cpp       the voices go through libvorbis 1.3.7 inside the mod (the
                 game's imports are turned to it), and Windows' own MP3 decoder
                 is put into the music's DirectShow graph before others.
@@ -134,4 +171,4 @@ which is used instead when it is there) lets the mod read commands from
 Fallout3Reborn\cmd.txt (remote.cpp): console lines, pictures, controllers made
 by SDL, frame rates, the height of a jump and the speed of walking, the
 graphics card's time for each pass (gpu), the processor's for each function
-(samp).
+(samp), the textures (texaudit), the draws of one frame (draws).

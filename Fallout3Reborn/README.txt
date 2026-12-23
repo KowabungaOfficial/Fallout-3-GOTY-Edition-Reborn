@@ -1,4 +1,4 @@
-Fallout 3 GOTY Edition Reborn 1.03
+Fallout 3 GOTY Edition Reborn 1.04
 ==================================
 
 Modern PC fixes and options for Fallout 3 (GOG, Game of the Year Edition,
@@ -59,13 +59,13 @@ Frame rate
   - For 240 FPS: V-Sync off, and Frame Rate Limit at 240 or None. Measured on
     a Radeon RX 9070 XT at 3840x2160, every setting as it comes, Vulkan, the
     average of one full turn on the spot:
-      15 interiors, add-ons included              283 to 492
+      15 interiors, add-ons included              284 to 507
       Megaton, Paradise Falls, two places in the
-        D.C. ruins, Adams Air Force Base          273 to 358
-      8 places in the open Wasteland              208 to 314 (5 over 240)
-      Point Lookout                               205
-    Render Scale at 90% gave the slowest place a sixth more. DirectX 9 made
-    230 to 327 in the five places it was measured in (both with version 1.01)
+        D.C. ruins, Adams Air Force Base          277 to 361
+      8 places in the open Wasteland              200 to 306 (3 over 240)
+      Point Lookout                               202
+    DirectX 9 made 207 to 382 in the six places it was measured in. Render
+    Scale at 90% gave the slowest place a sixth more (measured with 1.01)
 
 Picture
   - Anti-aliasing before the HUD: TAA (the default; it follows the camera,
@@ -75,10 +75,17 @@ Picture
   - The MSAA the launcher had: 2x, 4x and 8x, with its options for
     transparency (leaves, hair, fences) and water. Ambient occlusion works
     with it on AMD's cards and with Vulkan
-  - 16x texture filtering
+  - The game's own textures at their full size, nothing left out and nothing
+    scaled up, all with the 16x filter: distant land, distant trees and grass
+    had to do without it
   - Further objects, people, items, land, trees, grass and lights than the
-    game's Ultra; denser grass; more bullet holes and blood; water reflections
-    of 2048 with everything in them
+    game's Ultra. At Maximum everything the engine has loaded is drawn, at any
+    distance: trees with all their leaves, faces that look and blink, the
+    finest land. Land and grass show a change after a few steps
+  - Denser grass; more bullet holes and blood; water reflections of 2048 with
+    everything in them
+  - With Vulkan the depth is exact at any distance, so far away surfaces that
+    lie close together are told apart
   - Shadows of up to 4096 with smoother edges, further, and for more people.
     On Radeon cards the engine kept the shadow map's distances in 8 bits:
     shadows came off what casts them and spots lay on lit walls. They get the
@@ -87,7 +94,9 @@ Picture
   - Overall Look: one switch between the game's original look and the mod's
 
 One switch each
-  - Motion blur, depth of field, hit blur, bloom, eye adaptation, color
+  - Hit Blur: the blur when you are shot or something explodes near you
+  - Drink/Rad Blur: the blur of alcohol, drugs, addiction and radiation
+  - Motion blur, depth of field, bloom, eye adaptation, color
     grading, fog outdoors, heat haze, sun glare, sun rays, blood on the
     screen, camera shake, ambient occlusion, vignette, film grain, chromatic
     aberration, dithering, idle camera
@@ -97,9 +106,9 @@ One switch each
     of mist in them
   - Soft Highlights (Effects page, Off to 100%): sunlit ground turned white
     where the HDR light goes far over what a screen can show; this holds it
-    back and the detail returns. 30% as it comes; Off is the game's own picture
+    back and the detail returns. 20% as it comes; Off is the game's own picture
   - Surface Shine (Effects page, 100% to Off): the bright specular glow on
-    metal, stone and other objects. 30% as it comes, 100% is the game's own
+    metal, stone and other objects. 20% as it comes, 100% is the game's own
   - Heat haze off leaves stealth fields as they are, so nobody turns
     invisible with it
   - Sun rays are the mod's own and off as it comes: the engine has a pass for
@@ -120,10 +129,30 @@ Controllers
     that came after the game was loaded
 
 Fixes
+  - The sun shone from the north although it stands in the south. Ground,
+    walls and people's shadows agree with it now
+  - The shine on the weapon in your hands was worked out for an eye far away
+  - The Pip-Boy's light left the ground dark where three other lights were
+    near. (Effects page, Lighting Fixes, turns these three off)
+  - Each shot of yours took a list of everyone who had seen you into the saved
+    game. The lists stay empty, and old saves lose theirs when they are loaded
+  - Mistakes in the game's data, put right in memory: BB Gun, Rolling Pin,
+    Fawkes' Gatling Laser and the sentry bots' laser never made a critical hit
+    though they have damage for one; Grape, Berry and Orange Mentats never
+    made addicted; the Nuka-Grenade's fire, the turrets' lasers and The
+    Shocker did damage of the wrong kind
+  - With V-Sync two finished pictures wait instead of one (triple buffering)
   - Crashes: the engine's queue for work of its other threads could run over;
     the interface's lists were changed by two threads at once; resetting the
     controls after changing between controller and keyboard; the settings the
     engine needs on processors with many cores
+  - A guard against a crash seen once in tests, when somebody changed his
+    weapon while his place was left behind
+  - Versions 1.01 to 1.03 crashed one or two loads after Grass Density was
+    changed while playing: the engine makes the room for grass and shadows
+    once, at the start. There is always enough of it now
+  - Versions 1.01 to 1.03 called the game the wrong way for each copy of the
+    autosave, which could have crashed it
   - Quitting ends the game at once instead of hanging
   - The title cards at the start can be skipped (option, off as it comes)
   - The mod itself held up the start by 0.4 seconds, and the loading pictures
@@ -159,7 +188,7 @@ NOT IN THIS GAME
 KNOWN LIMITS
 ------------
   - Lakes and rivers close by and the widest views of the Wasteland are the
-    slowest places: 205 to 240 FPS at 4K on the PC it was made on
+    slowest places: 200 to 240 FPS at 4K on the PC it was made on
   - The menu's background picture stays 16:9 on wider screens
   - Graphics cards count MSAA by the pixel: 8x at 4K took a third of the frame
     rate in Megaton (140 instead of 212 FPS at 4x)
@@ -180,8 +209,8 @@ LICENCES
 --------
 The mod is released under the MIT licence. It contains DXVK (zlib licence), SDL
 3 (zlib), MinHook (BSD 2-clause), Dear ImGui (MIT), SMAA (MIT), libogg and
-libvorbis (BSD 3-clause), the sharpening of FidelityFX CAS (MIT) and the
-controller layouts of SDL_GameControllerDB (zlib). Their licences are in the
-licenses folder.
+libvorbis (BSD 3-clause), zlib-ng (zlib), the sharpening of FidelityFX CAS
+(MIT) and the controller layouts of SDL_GameControllerDB (zlib). Their licences
+are in the licenses folder.
 
 Fallout 3 is (c) Bethesda Softworks.

@@ -213,6 +213,14 @@ static void Run(FILE* f, const std::string& line) {
         if (ok) { fflush(f); RestartGame(); }
     }
     else if (c == "restart") RestartGame();
+    else if (c == "fixes") { void FixesReport(FILE*); FixesReport(f); }
+    else if (c == "oldzlib") { extern int g_oldZlib; is >> g_oldZlib; }
+    else if (c == "blurs") { extern int g_blurSeen[4], g_blurCut[4]; fprintf(f, "frames with effects: other %d, hits %d (%d without blur), drinks %d (%d), VATS %d (%d)\n", g_blurSeen[0], g_blurSeen[1], g_blurCut[1], g_blurSeen[2], g_blurCut[2], g_blurSeen[3], g_blurCut[3]); memset(g_blurSeen, 0, 16); memset(g_blurCut, 0, 16); }
+    else if (c == "texaudit") { void AuditTextures(FILE*); AuditTextures(f); }
+    else if (c == "samplers") { void AuditSamplers(FILE*); AuditSamplers(f); }
+    else if (c == "drawn") { void AuditDrawn(FILE*); AuditDrawn(f); }
+    else if (c == "dumpcfg") { void AuditSettings(FILE*); AuditSettings(f); }
+    else if (c == "poke") { std::string a; float v = 0; is >> a >> v; const uint32_t p = strtoul(a.c_str(), nullptr, 16); if (p > 0x400000 && p < 0x1180000) { DWORD o; VirtualProtect((void*)(uintptr_t)p, 4, PAGE_READWRITE, &o); *(float*)(uintptr_t)p = v; } }
     else if (c == "motionoff") { extern int g_motionOff; is >> g_motionOff; }
     else if (c == "face") {     // look at the nearest person or creature of this cell
         const uint8_t* p = *(uint8_t**)0x107a104; const uint8_t* cell = p ? *(uint8_t* const*)(p + 0x3c) : nullptr; if (!cell) return;
@@ -292,6 +300,10 @@ static void Run(FILE* f, const std::string& line) {
     else if (c == "hold") { std::string k; int ms = 100; is >> k >> ms; PadCommand(k, ms, false); }
     else if (c == "key") { std::string k; int ms = 80; is >> k >> ms; std::vector<int> d; std::istringstream ks(k); std::string t; while (std::getline(ks, t, '+')) if (int x = Dik(t)) d.push_back(x); for (int x : d) s_keys[x] = 1; Sleep(ms); for (int x : d) s_keys[x] = 0; Sleep(60); }
     else if (c == "mouse") { int x = 0, y = 0; is >> x >> y; s_mx += x; s_my += y; Sleep(60); }      // in the mouse's own steps
+    else if (c == "button") { int b = 0; is >> b; s_mb = b; }       // a mouse button held until "button 0"
+    else if (c == "shadowdbg") { extern int g_shadowDbg; is >> g_shadowDbg; }
+    else if (c == "tbias") { extern float g_tBias; is >> g_tBias; }
+    else if (c == "shadowmaps") { extern int g_rtStat; g_rtStat = 1; Sleep(1200); g_rtStat = 0; Sleep(200); }
     else if (c == "click") { int b = 1; is >> b; s_mb = b; Sleep(90); s_mb = 0; Sleep(60); }
     else if (c == "wheel") { int z = -120; is >> z; s_mz += z; Sleep(60); }
     else if (c == "con") { std::string r; std::getline(is, r); while (!r.empty() && r[0] == ' ') r.erase(0, 1); EnterCriticalSection(&s_cs); s_console.push_back(r); LeaveCriticalSection(&s_cs); Sleep(120); }
@@ -326,8 +338,18 @@ static void Run(FILE* f, const std::string& line) {
         fprintf(f, "%d deleted, %d left\n", done, left);
     }
     else if (c == "env") { std::string n, v; is >> n >> v; SetEnvironmentVariableA(n.c_str(), v.empty() ? nullptr : v.c_str()); }
+    else if (c == "savepath") {  // savepath <times> <1: the game's function, 0: strings only>: does the path come out right every time
+        int n = 1000, game = 1, bad = 0; is >> n >> game; std::string first;
+        for (int i = 0; i < n; ++i) {
+            char now[MAX_PATH * 2] = {}; if (game) SavePath("autosave", now); else strcpy(now, "C:\\Users\\Somebody\\Documents\\My Games\\Fallout3\\Saves\\autosave.fos");
+            const std::string p = now; const uint32_t* w = (const uint32_t*)&p; const size_t len = strlen(now);
+            if (first.empty() && p.size() < 520) first = p;
+            if (p.size() != len || len != first.size() || p.size() > 519 || memcmp(p.data(), first.data(), len)) { if (bad++ < 8) fprintf(f, "%d: string %08x %08x %08x %08x %08x %08x, path %u long: %.80s\n", i, w[0], w[1], w[2], w[3], w[4], w[5], (unsigned)len, now), fflush(f); if (p.size() > 519) *(uint32_t*)((uint32_t*)&p + 1) = 0; }
+        }
+        fprintf(f, "%d times, %d wrong: %s\n", n, bad, first.c_str());
+    }
     else if (c == "delsave") {   // the test's own saves
-        std::string n; is >> n; char now[MAX_PATH * 2] = {}; ((void (__cdecl*)(const char*, char*, int))0x6d47a0)("autosave", now, 0); std::string p = now; const size_t k = p.rfind('\\');
+        std::string n; is >> n; char now[MAX_PATH * 2] = {}; SavePath("autosave", now); std::string p = now; const size_t k = p.rfind('\\');
         if (k != std::string::npos && n.find('\\') == std::string::npos && n.find("..") == std::string::npos) { p = p.substr(0, k + 1) + n; fprintf(f, "%s %s\n", DeleteFileA(p.c_str()) ? "deleted" : "not deleted", p.c_str()); }
     }
     else if (c == "threads") { int ms = 3000; is >> ms; Threads(f, ms); }

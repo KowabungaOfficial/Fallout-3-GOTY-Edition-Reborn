@@ -33,13 +33,13 @@ void main(float3 p : POSITION, float2 uv : TEXCOORD0, out float4 pos : POSITION,
 static const char* kCopy = R"(
 sampler2D s0 : register(s0);
 float4 cU : register(c4);        // the screen's part of the depth buffer
-float4 main(float2 uv : TEXCOORD0) : COLOR { return tex2Dlod(s0, float4(uv * cU.xy, 0, 0)).r; }
+float4 main(float2 uv : TEXCOORD0) : COLOR { return DEPTH(tex2Dlod(s0, float4(uv * cU.xy, 0, 0)).r); }
 )";
 static const char* kMerge = R"(
 sampler2D s0 : register(s0);     // the hands' depth
 sampler2D s1 : register(s1);     // the world's
 float4 cU : register(c4);
-float4 main(float2 uv : TEXCOORD0) : COLOR { float h = tex2Dlod(s0, float4(uv * cU.xy, 0, 0)).r; return h < 1.0 ? h * 0.5 : tex2Dlod(s1, float4(uv, 0, 0)).r; }
+float4 main(float2 uv : TEXCOORD0) : COLOR { float h = DEPTH(tex2Dlod(s0, float4(uv * cU.xy, 0, 0)).r); return h < 1.0 ? h * 0.5 : tex2Dlod(s1, float4(uv, 0, 0)).r; }
 )";
 // Ambient occlusion after "Practical Realtime Strategies for Accurate Indirect Occlusion" (Jimenez et al. 2016): for a few
 // directions around each point, how high its surroundings rise on both sides, weighed by the surface's direction, which is
@@ -54,7 +54,7 @@ float4 cR : register(c2);
 float4 cU : register(c4);
 float4 main(float2 uv0 : TEXCOORD0) : COLOR {
     float2 uv = (floor(uv0 * cP.zw) * 2.0 + 0.5) * cP.xy;
-    return cQ.z / (cQ.w - tex2Dlod(s0, float4(min(uv * cU.xy, cU.zw), 0, 0)).r * cR.x);
+    return cQ.z / (cQ.w - DEPTH(tex2Dlod(s0, float4(min(uv * cU.xy, cU.zw), 0, 0)).r) * cR.x);
 }
 )";
 static const char* kAoHead = R"(
@@ -65,7 +65,7 @@ float4 cQ : register(c1);        // half width and height of the view at distanc
 float4 cR : register(c2);        // far - near, radius, noise, pixels a unit covers at distance 1
 float4 cS : register(c3);        // most pixels, thickness of things
 float4 cU : register(c4);        // the screen's part of the depth buffer, its last pixel
-float Z(float2 uv) { return cQ.z / (cQ.w - tex2Dlod(s0, float4(clamp(uv * cU.xy, 0, cU.zw), 0, 0)).r * cR.x); }
+float Z(float2 uv) { return cQ.z / (cQ.w - DEPTH(tex2Dlod(s0, float4(clamp(uv * cU.xy, 0, cU.zw), 0, 0)).r) * cR.x); }
 float3 Pos(float2 uv) { float z = Z(uv); return float3((uv * float2(2, -2) + float2(-1, 1)) * cQ.xy * z, z); }
 float3 Far(float2 px, float2 o, float lod) {          // the place o half-size pixels away
     float2 q = px + o; float z = tex2Dlod(s1, float4((q + 0.5) / cP.zw, 0, lod)).r;
@@ -138,7 +138,7 @@ float4 cR : register(c2);        // far - near, strength, show it alone
 float4 cF : register(c3);        // the world's fog: near, range, power
 float4 cU : register(c4);
 float4 main(float2 uv : TEXCOORD0) : COLOR {
-    float z = cQ.z / (cQ.w - tex2Dlod(s0, float4(uv * cU.xy, 0, 0)).r * cR.x);
+    float z = cQ.z / (cQ.w - DEPTH(tex2Dlod(s0, float4(uv * cU.xy, 0, 0)).r) * cR.x);
     if (z > cQ.w * 0.98) return 1;
     float2 p = uv * cP.xy - 0.25, b = floor(p - 0.5) + 0.5, f = saturate(p - b);
     float sum = 0, ws = 1e-4;
@@ -167,7 +167,7 @@ sampler2D s1 : register(s1);     // its depth
 float4 cU : register(c4);        // the screen's part of the depth buffer
 float4 cS : register(c0);        // the sun on the screen, width / height, 1 / reach
 float4 main(float2 uv : TEXCOORD0) : COLOR {
-    float sky = tex2Dlod(s1, float4(uv * cU.xy, 0, 0)).r >= 0.9999 ? 1.0 : 0.0;
+    float sky = DEPTH(tex2Dlod(s1, float4(uv * cU.xy, 0, 0)).r) >= 0.9999 ? 1.0 : 0.0;
     float2 d = (uv - cS.xy) * float2(cS.z, 1);
     float f = saturate(1.0 - length(d) * cS.w);
     float3 c = min(tex2Dlod(s0, float4(uv, 0, 0)).rgb, 4.0);
@@ -189,7 +189,7 @@ sampler2D s1 : register(s1);     // the scene's depth
 float4 cU : register(c4);
 float4 cS : register(c0);        // strength on what stands in front of the sky, on the sky
 float4 main(float2 uv : TEXCOORD0) : COLOR {
-    float sky = tex2Dlod(s1, float4(uv * cU.xy, 0, 0)).r >= 0.9999 ? 1.0 : 0.0;
+    float sky = DEPTH(tex2Dlod(s1, float4(uv * cU.xy, 0, 0)).r) >= 0.9999 ? 1.0 : 0.0;
     return float4(tex2Dlod(s0, float4(uv, 0, 0)).rgb * lerp(cS.x, cS.y, sky), 1);
 }
 )";

@@ -55,6 +55,8 @@ static void FixParams(D3DPRESENT_PARAMETERS* pp) {
         pp->FullScreen_RefreshRateInHz = 0;
     }
     pp->PresentationInterval = g_cfg.vsync ? D3DPRESENT_INTERVAL_ONE : D3DPRESENT_INTERVAL_IMMEDIATE;
+    // with V-Sync two pictures wait instead of one: a frame that comes late no longer halves the frame rate
+    if (g_cfg.vsync && pp->SwapEffect == D3DSWAPEFFECT_DISCARD) pp->BackBufferCount = std::max<UINT>(pp->BackBufferCount, 2);
     if (pp->SwapEffect == D3DSWAPEFFECT_COPY && !pp->Windowed) pp->SwapEffect = D3DSWAPEFFECT_DISCARD;
     if (pp->BackBufferHeight) g_aspect = (float)pp->BackBufferWidth / (float)pp->BackBufferHeight;
     g_bbW = (int)pp->BackBufferWidth; g_bbH = (int)pp->BackBufferHeight;

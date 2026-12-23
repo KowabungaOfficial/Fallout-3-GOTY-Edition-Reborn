@@ -4,9 +4,10 @@
 #include "common.h"
 #include <string.h>
 static void (__fastcall* o_SaveGame)(void*, void*, char*, uint32_t, uint32_t);
+// the game's path for a save; a method of its save manager, which takes its three arguments off the stack itself
+void SavePath(const char* name, char* out) { ((void (__thiscall*)(void*, const char*, char*, int))0x6d47a0)(*(void**)0x10799fc, name, out, 0); }
 static void Rotate() {
-    char now[MAX_PATH * 2] = {};
-    ((void (__cdecl*)(const char*, char*, int))0x6d47a0)("autosave", now, 0);      // the game's path for it
+    char now[MAX_PATH * 2] = {}; SavePath("autosave", now);
     const size_t n = strlen(now); if (n < 12 || _stricmp(now + n - 4, ".fos") || GetFileAttributesA(now) == INVALID_FILE_ATTRIBUTES) return;
     const std::string base(now, n - 4), one = base + "-previous1.fos", two = base + "-previous2.fos";
     MoveFileExA(one.c_str(), two.c_str(), MOVEFILE_REPLACE_EXISTING);

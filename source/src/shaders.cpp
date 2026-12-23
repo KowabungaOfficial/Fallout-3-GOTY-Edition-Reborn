@@ -112,6 +112,36 @@ static DrawP_t o_DrawP; static DrawIP_t o_DrawIP; static DrawPUP_t o_DrawPUP; st
 static int s_list = 0;          // 1 armed, 2 this frame
 static FILE* s_listF = nullptr;
 static UINT s_lineTris = 0; static int s_same = 0; static std::string s_lastLine;
+// ---------------------------------------------------------------- how textures are read
+// The engine reads some of the world without the anisotropic filter the player chose (distant land, far trees, grass), and
+// blends some textures' sizes in hard steps. While the world is drawn, every texture with smaller sizes gets the full filter.
+// The interface keeps what the engine asked for. (Vulkan's DXVK forces the filter too, but not the blending.)
+typedef HRESULT (WINAPI* SetSamp_t)(IDirect3DDevice9*, DWORD, D3DSAMPLERSTATETYPE, DWORD); static SetSamp_t o_SetSamp;
+struct Samp { DWORD mn, mp, an, bi; };                          // smaller sizes: filter, blending, anisotropy, bias
+static Samp s_sWant[16], s_sNow[16]; static bool s_sFull = false;
+void SamplersReset();
+static void TurnedReset();
+void SamplersReset() { TurnedReset(); for (int i = 0; i < 16; ++i) s_sWant[i] = s_sNow[i] = {D3DTEXF_POINT, D3DTEXF_NONE, 1, 0}; s_sFull = false; }
+static void SampPut(IDirect3DDevice9* d, DWORD i) {
+    Samp w = s_sWant[i], &n = s_sNow[i];
+    if (s_sFull && w.mp != D3DTEXF_NONE && w.mn >= D3DTEXF_LINEAR && w.mn <= D3DTEXF_ANISOTROPIC) {
+        w.mp = D3DTEXF_LINEAR; if (g_cfg.aniso >= 2) { w.mn = D3DTEXF_ANISOTROPIC; w.an = std::max<DWORD>(w.an, g_cfg.aniso); }
+        if (g_cfg.renderer == R_D3D9 && g_cfg.lodBias != 0.f) { float b; memcpy(&b, &w.bi, 4); b += g_cfg.lodBias; memcpy(&w.bi, &b, 4); }
+    }
+    if (w.mn != n.mn) o_SetSamp(d, i, D3DSAMP_MINFILTER, w.mn);
+    if (w.mp != n.mp) o_SetSamp(d, i, D3DSAMP_MIPFILTER, w.mp);
+    if (w.an != n.an) o_SetSamp(d, i, D3DSAMP_MAXANISOTROPY, w.an);
+    if (w.bi != n.bi) o_SetSamp(d, i, D3DSAMP_MIPMAPLODBIAS, w.bi);
+    n = w;
+}
+void SamplersFull(IDirect3DDevice9* d, bool full) { if (!o_SetSamp || full == s_sFull) return; s_sFull = full; for (DWORD i = 0; i < 16; ++i) SampPut(d, i); }
+static HRESULT WINAPI Hk_SetSamp(IDirect3DDevice9* d, DWORD i, D3DSAMPLERSTATETYPE t, DWORD v) {
+    if (g_modDraw || i >= 16) return o_SetSamp(d, i, t, v);
+    Samp& w = s_sWant[i];
+    if (t == D3DSAMP_MINFILTER) w.mn = v; else if (t == D3DSAMP_MIPFILTER) w.mp = v; else if (t == D3DSAMP_MAXANISOTROPY) w.an = v; else if (t == D3DSAMP_MIPMAPLODBIAS) w.bi = v; else return o_SetSamp(d, i, t, v);
+    SampPut(d, i); return D3D_OK;
+}
+
 void DrawListNow() { if (!s_list) s_list = 1; }
 void DrawListText(const char* t) { if (s_list == 2 && s_listF) { if (s_same) fprintf(s_listF, "    x%d %u triangles\n", s_same + 1, s_lineTris); s_same = 0; s_lastLine.clear(); fprintf(s_listF, "%s\n", t); } }
 static void ListLine(const std::string& l, UINT tris = 0) {
@@ -130,11 +160,18 @@ static void ListDraw(IDirect3DDevice9* d, UINT tris) {
     d->GetRenderState(D3DRS_ZWRITEENABLE, &zw); d->GetRenderState(D3DRS_ALPHATESTENABLE, &at); d->GetRenderState(D3DRS_STENCILENABLE, &st); d->GetRenderState(D3DRS_COLORWRITEENABLE, &cw);
     char b[400]; int n = snprintf(b, sizeof(b), "  draw %s | %s  z%lu w%lu%s%s%s", s_curPs->c_str(), s_curVs->c_str(), z, zw, at ? " atest" : "", st ? " stencil" : "", cw != 15 ? " cw" : "");
     if (cw != 15) n += snprintf(b + n, sizeof(b) - n, "%lu", cw);
+    { DWORD zf = 0, bi = 0, sl = 0; float f1, f2; d->GetRenderState(D3DRS_ZFUNC, &zf); d->GetRenderState(D3DRS_DEPTHBIAS, &bi); d->GetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, &sl); memcpy(&f1, &bi, 4); memcpy(&f2, &sl, 4); n += snprintf(b + n, sizeof(b) - n, " f%lu", zf); if (f1 != 0 || f2 != 0) n += snprintf(b + n, sizeof(b) - n, " bias %g %g", f1, f2); }
     if (ab) n += snprintf(b + n, sizeof(b) - n, " blend %lu/%lu", sb, db);
     if (s_curPs->compare(0, 2, "IS") == 0) for (DWORD i = 0; i < 5; ++i) {
         IDirect3DBaseTexture9* t = nullptr; d->GetTexture(i, &t); if (!t) continue;
         if (t->GetType() == D3DRTYPE_TEXTURE) { D3DSURFACE_DESC sd; ((IDirect3DTexture9*)t)->GetLevelDesc(0, &sd); IDirect3DSurface9* sf = nullptr; ((IDirect3DTexture9*)t)->GetSurfaceLevel(0, &sf); n += snprintf(b + n, sizeof(b) - n, " s%lu=%ux%u/%d/%p", i, sd.Width, sd.Height, (int)sd.Format, sf); if (sf) sf->Release(); }
         t->Release();
+    }
+    if (*s_curPs == "SLS2156.pso") {                              // what a shadow's draw gets
+        float c[26][4]; d->GetVertexShaderConstantF(0, c[0], 26); float p3[4], e[4]; d->GetPixelShaderConstantF(3, p3, 1); d->GetVertexShaderConstantF(255, e, 1); D3DVIEWPORT9 v; d->GetViewport(&v); IDirect3DBaseTexture9* t = nullptr; d->GetTexture(6, &t);
+        IDirect3DSurface9* sf = nullptr; if (t && t->GetType() == D3DRTYPE_TEXTURE) ((IDirect3DTexture9*)t)->GetSurfaceLevel(0, &sf); DWORD mn = 0, mg = 0, mp = 0, au = 0; d->GetSamplerState(6, D3DSAMP_MINFILTER, &mn); d->GetSamplerState(6, D3DSAMP_MAGFILTER, &mg); d->GetSamplerState(6, D3DSAMP_MIPFILTER, &mp); d->GetSamplerState(6, D3DSAMP_ADDRESSU, &au);
+        n += snprintf(b + n, sizeof(b) - n, " map %p f%lu%lu%lu a%lu c25 %.0f %.0f %.0f %.0f p3 %.2f %.2f c255 %g %g %g v %g %g c3 %.2f %.2f %.2f %.2f", sf, mn, mg, mp, au, c[25][0], c[25][1], c[25][2], c[25][3], p3[0], p3[3], e[0], e[1], e[2], v.MinZ, v.MaxZ, c[3][0], c[3][1], c[3][2], c[3][3]);
+        if (sf) sf->Release(); if (t) t->Release();
     }
     static void* lastDs = nullptr; IDirect3DSurface9* ds = nullptr; d->GetDepthStencilSurface(&ds);
     if (ds != lastDs) { lastDs = ds; ListLine("  depth now " + SurfText(ds)); }
@@ -144,6 +181,99 @@ static void ListDraw(IDirect3DDevice9* d, UINT tris) {
 char g_dbgSkip[32] = "";                                       // debug: the world's draws with this shader are left out
 void SceneBloom(IDirect3DDevice9* d);
 extern volatile LONG g_gpuProf; extern int g_gpuSplit; void GpuProfDraw(IDirect3DDevice9* d); void GpuProfTarget(IDirect3DDevice9* d, IDirect3DSurface9* s);
+// ---------------------------------------------------------------- exact depth far away
+// The engine's depth goes from 0 at the camera to 1 at the horizon, and almost all of its steps are spent on the first few
+// meters: a few hundred meters off, things some steps apart get the same depth and flicker through each other. Kept the
+// other way round (1 near, 0 far) in floats, which have their finest steps near 0, it is exact everywhere. For that the
+// game's vertex shaders get three more instructions, which reckon the depth anew from the distance, and while the scene is
+// drawn the depth test, the clear value, the viewport and the decals' offset are turned round. Shadow maps and the like stay.
+bool g_turned = false;                                          // for this run (Vulkan: every card keeps the depth in floats there)
+static bool s_tNow = false, s_tOver = false;                     // turned now; this frame's scene is over and its depth thrown away
+static DWORD s_zf = D3DCMP_LESSEQUAL, s_bias = 0, s_slope = 0; static float s_tCam[2][4] = {{0, 0, 1, 0}, {1, 0, -1, 0}};
+typedef HRESULT (WINAPI* SetRS_t)(IDirect3DDevice9*, D3DRENDERSTATETYPE, DWORD); static SetRS_t o_SetRS;
+static DWORD TurnFunc(DWORD f) { return f == D3DCMP_LESS ? D3DCMP_GREATER : f == D3DCMP_LESSEQUAL ? D3DCMP_GREATEREQUAL : f == D3DCMP_GREATER ? D3DCMP_LESS : f == D3DCMP_GREATEREQUAL ? D3DCMP_LESSEQUAL : f; }
+float g_tBias = 1.f;                                           // debug
+static DWORD Minus(DWORD v) { float f; memcpy(&f, &v, 4); f = -f * g_tBias; memcpy(&v, &f, 4); return f == 0.f ? 0 : v; }
+// The planes that cut a shadow's light out of the world (and the like) are given in the space the depth is in: turned as well.
+typedef HRESULT (WINAPI* SetClip_t)(IDirect3DDevice9*, DWORD, const float*); static SetClip_t o_SetClip; static float s_clip[6][4]; static DWORD s_clips = 0;
+static HRESULT ClipPut(IDirect3DDevice9* d, DWORD i) { const float* p = s_clip[i]; const float t[4] = {p[0], p[1], -p[2], p[3] + p[2]}; return o_SetClip(d, i, s_tNow ? t : p); }
+static HRESULT WINAPI Hk_SetClip(IDirect3DDevice9* d, DWORD i, const float* p) {
+    if (g_modDraw || i >= 6 || !p) return o_SetClip(d, i, p);
+    memcpy(s_clip[i], p, 16); s_clips |= 1u << i; return ClipPut(d, i);
+}
+static void TurnedConst(IDirect3DDevice9* d) {                  // c254 the sky's, always as far as can be; c255 everything else's
+    static const float off[8] = {0, 0, 1, 0, 0, 0, 1, 0}; float on[8] = {1, 0, -1, 0, s_tCam[1][0], s_tCam[1][1], s_tCam[1][2], 0};
+    o_SetVSC(d, 254, s_tNow ? on : off, 2);
+}
+static void TurnedNow(IDirect3DDevice9* d) {
+    if (!g_turned) return;
+    const bool want = g_mainRt && !s_tOver; if (want == s_tNow) return;
+    s_tNow = want; TurnedConst(d);
+    for (DWORD i = 0; i < 6; ++i) if (s_clips & (1u << i)) ClipPut(d, i);
+    o_SetRS(d, D3DRS_ZFUNC, want ? TurnFunc(s_zf) : s_zf);
+    if (s_bias) o_SetRS(d, D3DRS_DEPTHBIAS, want ? Minus(s_bias) : s_bias);
+    if (s_slope) o_SetRS(d, D3DRS_SLOPESCALEDEPTHBIAS, want ? Minus(s_slope) : s_slope);
+}
+void TurnedCamera(IDirect3DDevice9* d, const float* fr) {
+    if (!g_turned) return;
+    const float n = fr[4], f = fr[5]; float* c = s_tCam[1];
+    if (*(const uint8_t*)(fr + 6) || f <= n) { c[0] = 1; c[1] = 0; c[2] = -1; } else { c[0] = -n / (f - n); c[1] = n * f / (f - n); c[2] = 0; }
+    if (s_tNow) TurnedConst(d);
+}
+static HRESULT WINAPI Hk_SetRS(IDirect3DDevice9* d, D3DRENDERSTATETYPE t, DWORD v) {
+    if (!g_modDraw) {
+        if (t == D3DRS_ZFUNC) { s_zf = v; if (s_tNow) v = TurnFunc(v); }
+        else if (t == D3DRS_DEPTHBIAS) { s_bias = v; if (s_tNow) v = Minus(v); }
+        else if (t == D3DRS_SLOPESCALEDEPTHBIAS) { s_slope = v; if (s_tNow) v = Minus(v); }
+    }
+    return o_SetRS(d, t, v);
+}
+// The tokens an instruction has after its first: written in it from version 2 on, known by the instruction before.
+static int Tokens(DWORD op, bool old) {
+    if (!old) return (op >> 24) & 15;
+    switch (op & 0xffff) { case 0: return 0; case 2: case 3: case 5: case 8: case 9: case 10: case 11: case 12: case 13: case 17: case 20: case 21: case 22: case 23: case 24: return 3; case 4: case 18: return 4; case 0x51: return 5; default: return 2; }
+}
+// A vertex shader of the game's whose depth is reckoned anew; empty: it is left as it is (full-screen passes).
+static std::vector<DWORD> Turned(const DWORD* c, const std::string& name) {
+    std::vector<DWORD> o; const DWORD ver = c[0]; const bool old = ver < 0xfffe0200, v3 = ver >= 0xfffe0300;
+    if (name.compare(0, 2, "IS") == 0 || (ver >> 16) != 0xfffe) return o;
+    auto type = [](DWORD t) { return ((t >> 28) & 7) | ((t >> 8) & 0x18); }; auto num = [](DWORD t) { return t & 0x7ff; };
+    int out = v3 ? -1 : 0, temp = -1, end = -1; DWORD wrote = 0; std::vector<int> at;
+    for (int i = 1; i < 65536;) {
+        const DWORD op = c[i], k = op & 0xffff; if (k == 0xffff) { end = i; break; }
+        if (k == 0xfffe) { i += 1 + ((op >> 16) & 0x7fff); continue; }
+        const int n = Tokens(op, old);
+        if (k == 0x1f) { if (v3 && type(c[i + 2]) == 6 && (c[i + 1] & 0x1f) == 0 && !((c[i + 1] >> 16) & 15)) out = num(c[i + 2]); }
+        else if (n && k != 0x51 && k != 0x52 && k != 0x53 && k != 0x2f && k != 0x30) {
+            for (int j = 1; j <= n; ++j) if ((c[i + j] >> 31) && type(c[i + j]) == 0) temp = std::max(temp, (int)num(c[i + j]));
+            if (type(c[i + 1]) == (v3 ? 6u : 4u) && (int)num(c[i + 1]) == out) { at.push_back(i + 1); wrote |= (c[i + 1] >> 16) & 15; }
+        }
+        i += 1 + n;
+    }
+    const int r = temp + 1; if (end < 0 || out < 0 || wrote != 15 || r > (v3 ? 31 : 11)) return o;
+    o.assign(c, c + end); for (int i : at) o[i] = (o[i] & 0x8fffe000 & ~0x1800u) | (DWORD)r;       // the place goes to a spare register first
+    const DWORD len = old ? 0 : 1u << 24, T = 0x80000000u | r, K = 0xa0000000u | (name.compare(0, 3, "SKY") == 0 ? 254 : 255); auto sw = [](int a) { return (DWORD)(a * 0x55) << 16; };
+    const DWORD add[] = {4 | len * 4, T | 0x00040000, T | sw(2), K | sw(2), K | sw(1),              // z = z * c.z + c.y
+                         4 | len * 4, T | 0x00040000, T | sw(3), K | sw(0), T | sw(2),              // z = w * c.x + z
+                         1 | len * 2, (v3 ? 0xe0000000u : 0xc0000000u) | 0x000f0000 | out, T | 0x00e40000, 0x0000ffff};
+    o.insert(o.end(), add, add + sizeof(add) / 4); return o;
+}
+static void TurnedReset() { s_clips = 0; s_tNow = s_tOver = false; s_zf = D3DCMP_LESSEQUAL; s_bias = s_slope = 0; }      // the device starts anew
+int g_notTurned = 0;
+int g_rtStat = 0;                                               // debug (remote command "shadowmaps"): what is in the shadow maps
+static void RtStat(IDirect3DDevice9* d) {
+    IDirect3DSurface9 *rt = nullptr, *sys = nullptr; if (FAILED(d->GetRenderTarget(0, &rt)) || !rt) return;
+    D3DSURFACE_DESC sd; rt->GetDesc(&sd);
+    if (sd.Format == D3DFMT_R32F && SUCCEEDED(d->CreateOffscreenPlainSurface(sd.Width, sd.Height, sd.Format, D3DPOOL_SYSTEMMEM, &sys, nullptr))) {
+        D3DLOCKED_RECT r; float lo = 9, hi = -9; long n = 0; DWORD zf = 0, ze = 0; float c[8] = {}; D3DVIEWPORT9 v = {}; d->GetRenderState(D3DRS_ZFUNC, &zf); d->GetRenderState(D3DRS_ZENABLE, &ze); d->GetVertexShaderConstantF(254, c, 2); d->GetViewport(&v);
+        if (SUCCEEDED(d->GetRenderTargetData(rt, sys)) && SUCCEEDED(sys->LockRect(&r, nullptr, D3DLOCK_READONLY))) {
+            for (UINT y = 0; y < sd.Height; y += 4) { const float* p = (const float*)((const char*)r.pBits + y * r.Pitch); for (UINT x = 0; x < sd.Width; x += 4) { lo = std::min(lo, p[x]); hi = std::max(hi, p[x]); if (p[x] < 0.9999f) ++n; } }
+            sys->UnlockRect();
+        }
+        Log("shadow map %p: %.4f to %.4f, %.2f%% drawn; zfunc %lu (theirs %lu) z %lu turned %d c254 %g %g %g c255 %g %g %g view %g-%g", rt, lo, hi, n * 1600.0 / sd.Width / sd.Height, zf, s_zf, ze, s_tNow, c[0], c[1], c[2], c[4], c[5], c[6], v.MinZ, v.MaxZ);
+    }
+    if (sys) sys->Release(); rt->Release();
+}
 static HRESULT WINAPI Hk_SetRT(IDirect3DDevice9* d, DWORD i, IDirect3DSurface9* s) {
     if (s_list == 2 && !g_modDraw) { IDirect3DSurface9* ds = nullptr; d->GetDepthStencilSurface(&ds); char b[300]; snprintf(b, sizeof(b), "RT%lu %s  (depth %s)", i, SurfText(s).c_str(), SurfText(ds).c_str()); if (ds) ds->Release(); ListLine(b);
         if (i == 0) { std::string st = "    from"; uint32_t* sp = (uint32_t*)__builtin_frame_address(0); int k = 0; for (int q = 0; q < 700 && k < 14; ++q) if (sp[q] > 0x401005 && sp[q] < 0xd99000 && (*(uint8_t*)(uintptr_t)(sp[q] - 5) == 0xE8 || *(uint8_t*)(uintptr_t)(sp[q] - 2) == 0xFF)) { char t[12]; snprintf(t, 12, " %X", (unsigned)sp[q]); st += t; ++k; } ListLine(st); } }
@@ -151,22 +281,28 @@ static HRESULT WINAPI Hk_SetRT(IDirect3DDevice9* d, DWORD i, IDirect3DSurface9* 
         D3DSURFACE_DESC sd; if (SUCCEEDED(s->GetDesc(&sd)) && sd.Format == D3DFMT_A16B16G16R16F && (int)sd.Width == g_bbW / 4) SceneBloom(d);
     }
     if (s_wqOpen && !g_modDraw) WaterEnd();
+    if (g_rtStat && !g_modDraw && i == 0) RtStat(d);
     if (!g_modDraw && i == 0) s = AaPictureFor(s);
     HRESULT hr = o_SetRT(d, i, s);
     if (g_gpuProf > 0 && !g_modDraw && i == 0 && s) GpuProfTarget(d, s);
-    if (!g_modDraw && i == 0) g_mainRt = SceneTargetNow(d);
+    if (!g_modDraw && i == 0) { g_mainRt = SceneTargetNow(d); TurnedNow(d); }
     return hr;
 }
 // The game empties the depth buffer before it draws the hands. With TAA they get the near half of its range instead, so the
 // world's depth stays and needs no copy.
 typedef HRESULT (WINAPI* SetView_t)(IDirect3DDevice9*, const D3DVIEWPORT9*); static SetView_t o_SetView;
 static HRESULT WINAPI Hk_SetView(IDirect3DDevice9* d, const D3DVIEWPORT9* v) {
-    if (v && !g_modDraw && g_handsNear && g_stage == ST_HANDS && g_mainRt) { D3DVIEWPORT9 w = *v; w.MinZ *= 0.5f; w.MaxZ *= 0.5f; return o_SetView(d, &w); }
+    if (v && !g_modDraw && g_mainRt && (s_tNow || (g_handsNear && g_stage == ST_HANDS))) {
+        D3DVIEWPORT9 w = *v; if (g_handsNear && g_stage == ST_HANDS) { w.MinZ *= 0.5f; w.MaxZ *= 0.5f; }
+        if (s_tNow) { const float a = w.MinZ; w.MinZ = 1.f - w.MaxZ; w.MaxZ = 1.f - a; }
+        return o_SetView(d, &w);
+    }
     return o_SetView(d, v);
 }
 static HRESULT WINAPI Hk_Clear(IDirect3DDevice9* d, DWORD n, const D3DRECT* r, DWORD f, D3DCOLOR c, float z, DWORD st) {
     if (s_list == 2 && !g_modDraw) { char b[100]; snprintf(b, sizeof(b), "clear flags %lu color %08lx z %.2f", f, c, z); ListLine(b); }
-    if (!g_modDraw && SceneClear(d, f)) { D3DVIEWPORT9 v; if (SUCCEEDED(d->GetViewport(&v))) { v.MinZ = 0.f; v.MaxZ = 0.5f; o_SetView(d, &v); } return D3D_OK; }
+    if (!g_modDraw && SceneClear(d, f)) { D3DVIEWPORT9 v; if (SUCCEEDED(d->GetViewport(&v))) { v.MinZ = s_tNow ? 0.5f : 0.f; v.MaxZ = s_tNow ? 1.f : 0.5f; o_SetView(d, &v); } return D3D_OK; }
+    if (!g_modDraw && (f & D3DCLEAR_ZBUFFER)) { if (g_stage == ST_DONE) { s_tOver = true; TurnedNow(d); } if (s_tNow) z = 1.f - z; }
     return o_Clear(d, n, r, f, c, z, st);
 }
 static HRESULT WINAPI Hk_Stretch(IDirect3DDevice9* d, IDirect3DSurface9* a, const RECT* ar, IDirect3DSurface9* b, const RECT* br, D3DTEXTUREFILTERTYPE f) {
@@ -199,7 +335,7 @@ float4 cR : register(c42);       // far - near, strength
 float4 cG : register(c43);       // the world's fog: near, range, power
 float4 cU : register(c44);       // the screen's part of the depth picture
 float Occlusion(float2 uv) {     // the same as kApply in scene.cpp
-    float d = tex2Dlod(sZ, float4(uv * cU.xy, 0, 0)).r, z = cQ.z / (cQ.w - d * cR.x);
+    float d = DEPTH(tex2Dlod(sZ, float4(uv * cU.xy, 0, 0)).r), z = cQ.z / (cQ.w - d * cR.x);
     [branch] if (z > cQ.w * 0.98 || d < 0.5) return 1;           // the sky; the hands, which are in the near half
     float2 p = uv * cP.xy - 0.25, b = floor(p - 0.5) + 0.5, f = saturate(p - b);
     float sum = 0, ws = 1e-4;
@@ -267,6 +403,12 @@ float4 cL : register(c3);        // the light's colour, the shadow's strength
 float4 cX : register(c28);       // one texel, noise
 float4 main(float2 uv : TEXCOORD0, float4 at : TEXCOORD1, float4 light : TEXCOORD2, float4 face : TEXCOORD3, float3 pos : TEXCOORD6) : COLOR {
     float t = saturate(length(pos - light.xyz) / (light.w * 0.5));
+#ifdef DEBUGSHADOW
+    if (cX.z > 3.5) return float4(face.w, 1 - face.w, 0, 1);
+    if (cX.z > 2.5) return float4(t, 1 - t, 0, 1);
+    if (cX.z > 1.5) return float4(MAP(saturate(at.xy / at.w * float2(0.5, -0.5) + 0.5)).r, at.z, 0, 1);
+    if (cX.z > 0.5) return float4(1, 0.2, 0.2, 1);
+#endif
 #ifdef BRANCH
     float2 at2 = abs(at.xy / at.w);
     [branch] if (max(t, face.w) > 0.998 || max(at2.x, at2.y) > 1.03) { clip(-1); return 1; } else {
@@ -294,7 +436,7 @@ float4 main(float2 uv : TEXCOORD0, float4 at : TEXCOORD1, float4 light : TEXCOOR
 }
 )";
 bool PixelShaderCode2(const std::string& src, std::vector<uint8_t>& out); bool PixelShaderCode(const std::string& src, std::vector<uint8_t>& out);
-static IDirect3DPixelShader9* s_shadow[2] = {};
+static IDirect3DPixelShader9* s_shadow[2] = {}; int g_shadowDbg = 0;
 static IDirect3DPixelShader9 *s_final[4] = {}, *s_noHaze = nullptr;
 static IDirect3DDevice9* s_fxDev = nullptr;
 static bool s_fxFailed = false;
@@ -319,7 +461,7 @@ static bool FxReady(IDirect3DDevice9* d) {
     for (int i = 0; i < 2 && ok; ++i) ok = PixelShaderCode2(std::string(i ? "#define GRADE\n" : "") + kFinalPs, c) && SUCCEEDED(d->CreatePixelShader((const DWORD*)c.data(), &s_final[i]));
     // DXVK takes a pixel shader of version 3 with the game's vertex shaders of version 2, and that can leave the work out
     // where the shadow does not reach; Windows' own Direct3D does not, so it gets the version without the test.
-    for (int i = 0; i < 2 && ok; ++i) ok = (g_usingDxvk && !plain ? PixelShaderCode : PixelShaderCode2)(std::string(g_usingDxvk && !plain ? "#define BRANCH\n" : "") + (i ? "#define ALPHA min(al, dark)\n" : "#define ALPHA (v > 0 ? dark : 1)\n") + kShadowPs, c) && SUCCEEDED(d->CreatePixelShader((const DWORD*)c.data(), &s_shadow[i]));
+    for (int i = 0; i < 2 && ok; ++i) ok = (g_usingDxvk && !plain ? PixelShaderCode : PixelShaderCode2)(std::string(g_cfg.dbgGfxProbe ? "#define DEBUGSHADOW\n" : "") + std::string(g_usingDxvk && !plain ? "#define BRANCH\n" : "") + (i ? "#define ALPHA min(al, dark)\n" : "#define ALPHA (v > 0 ? dark : 1)\n") + kShadowPs, c) && SUCCEEDED(d->CreatePixelShader((const DWORD*)c.data(), &s_shadow[i]));
     if (ok && g_usingDxvk) for (int i = 0; i < 2; ++i) if (!PixelShaderCode(std::string(i ? "#define AO\n#define GRADE\n" : "#define AO\n") + kFinalPs, c) || FAILED(d->CreatePixelShader((const DWORD*)c.data(), &s_final[2 + i]))) s_final[2 + i] = nullptr;
     ok = ok && PixelShaderCode2(kNoHazePs, c) && SUCCEEDED(d->CreatePixelShader((const DWORD*)c.data(), &s_noHaze));
     g_modDraw = was;
@@ -340,7 +482,7 @@ struct FxSwap {
         if (s_fx >= FX_SHADOW) {
             if (!g_cfg.shadowSoft || !FxReady(d)) return;
             static uint32_t n = 0; static int last = -1; if (last != (int)g_stage) { last = g_stage; ++n; }
-            const float x[4] = {1.f / std::max(256, g_cfg.shadowRes), (TaaOn() || g_cfg.aaMode == 7) ? (n % 64) * 0.0137f : 0.f, 0, 0}; d->SetPixelShaderConstantF(28, x, 1);
+            const float x[4] = {1.f / std::max(256, g_cfg.shadowRes), (TaaOn() || g_cfg.aaMode == 7) ? (n % 64) * 0.0137f : 0.f, (float)g_shadowDbg, 0}; d->SetPixelShaderConstantF(28, x, 1);
             to = s_shadow[s_fx - FX_SHADOW];
         } else if (s_fx == FX_REFRACT) { if (g_cfg.heat || !FxReady(d)) return; to = s_noHaze; }
         else {
@@ -393,12 +535,20 @@ static void Kind(Vs& v) {
     }
 }
 static HRESULT WINAPI Hk_CreatePS(IDirect3DDevice9* d, const DWORD* fn, IDirect3DPixelShader9** out) {
+    std::vector<DWORD> t;
+    if (g_turned && !g_modDraw && fn && NameOf(fn) == "SKYSUNOCCL.pso") {      // it writes "as far as can be" itself: 1 becomes 0
+        int n = 0; while (fn[n] != 0xffff && n < 4096) ++n; t.assign(fn, fn + n + 1);
+        for (int i = 0; i < n; ++i) if (t[i] == 0x900f0800) t[i + 1] = 0xa0aa0000;
+        fn = t.data();
+    }
     HRESULT hr = o_CreatePS(d, fn, out);
     if (SUCCEEDED(hr) && out && *out) { s_psFast[Slot(*out)].name = nullptr; if (!g_modDraw) s_ps[*out] = NameOf(fn); }
     return hr;
 }
 static HRESULT WINAPI Hk_CreateVS(IDirect3DDevice9* d, const DWORD* fn, IDirect3DVertexShader9** out) {
-    HRESULT hr = o_CreateVS(d, fn, out);
+    HRESULT hr = E_FAIL; std::vector<DWORD> t;
+    if (g_turned && !g_modDraw && fn) { const std::string n = NameOf(fn); t = Turned(fn, n); if (t.empty()) { if (n.compare(0, 2, "IS")) { ++g_notTurned; Log("Depth: %s is left as it is", n.c_str()); } } else hr = o_CreateVS(d, t.data(), out); if (!t.empty() && FAILED(hr)) Log("Depth: %s failed (0x%08lX)", n.c_str(), hr); }
+    if (FAILED(hr)) hr = o_CreateVS(d, fn, out);
     if (SUCCEEDED(hr) && out && *out) { s_vsFast[Slot(*out)].name = nullptr; if (!g_modDraw) { Vs v = {NameOf(fn), PlaceOf(fn)}; Kind(v); s_vs[*out] = v; } }
     return hr;
 }
@@ -467,9 +617,11 @@ static HRESULT WINAPI Hk_SetVS(IDirect3DDevice9* d, IDirect3DVertexShader9* p) {
     }
     return o_SetVS(d, p);
 }
+void AuditDraw(IDirect3DDevice9* d, int stage, const char* ps, UINT tris); void AuditPresent();
 static HRESULT WINAPI Hk_DrawP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT s, UINT n) {
     if (g_modDraw) return o_DrawP(d, t, s, n);
     if (s_list == 2) ListDraw(d, n);
+    if (g_cfg.dbgRemote) AuditDraw(d, g_mainRt ? (int)g_stage : 0, s_curPs->c_str(), n);
     FxSwap fx(d);
     WaterDraw(d);
     const HRESULT hr = o_DrawP(d, t, s, n);
@@ -481,6 +633,7 @@ static HRESULT WINAPI Hk_DrawIP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT bv,
     if (*g_dbgSkip && g_mainRt && g_stage <= ST_WORLD && strstr(s_curPs->c_str(), g_dbgSkip)) return D3D_OK;
     if (g_gpuSplit && g_gpuProf > 0 && g_mainRt && g_stage <= ST_WORLD) GpuProfDraw(d);
     if (s_list == 2) ListDraw(d, n);
+    if (g_cfg.dbgRemote) AuditDraw(d, g_mainRt ? (int)g_stage : 0, s_curPs->c_str(), n);
     FxSwap fx(d);
     WaterDraw(d);
     const HRESULT hr = o_DrawIP(d, t, bv, mv, nv, s, n);
@@ -499,6 +652,9 @@ void ShadersInstall(IDirect3DDevice9* dev) {
     ButtonsInstall(dev);
     if ((p = VtableHook(dev, 106, (void*)&Hk_CreatePS))) o_CreatePS = (CreatePS_t)p;
     if ((p = VtableHook(dev, 91, (void*)&Hk_CreateVS))) o_CreateVS = (CreateVS_t)p;
+    g_turned = g_usingDxvk && g_cfg.fixFlicker; if ((p = VtableHook(dev, 55, (void*)&Hk_SetClip))) o_SetClip = (SetClip_t)p;
+    if ((p = VtableHook(dev, 57, (void*)&Hk_SetRS))) o_SetRS = (SetRS_t)p; if (g_turned) Log("Depth: turned round");
+    SamplersReset(); if ((p = VtableHook(dev, 69, (void*)&Hk_SetSamp))) o_SetSamp = (SetSamp_t)p;
     if ((p = VtableHook(dev, 107, (void*)&Hk_SetPS))) o_SetPS = (SetPS_t)p;
     if ((p = VtableHook(dev, 92, (void*)&Hk_SetVS))) o_SetVS = (SetVS_t)p;
     if ((p = VtableHook(dev, 100, (void*)&Hk_SetStream))) o_SetStream = (SetStream_t)p;
@@ -512,8 +668,8 @@ void ShadersInstall(IDirect3DDevice9* dev) {
     if ((p = VtableHook(dev, 34, (void*)&Hk_Stretch))) o_Stretch = (Stretch_t)p;
 }
 void CamLogFrame();
-void ShadersPresent() {
-    CamLogFrame(); MotionFrame(); ScenePresent(); WaterFrame();
+void ShadersPresent(IDirect3DDevice9* dev) {
+    CamLogFrame(); MotionFrame(); ScenePresent(); s_tOver = false; TurnedNow(dev); WaterFrame(); AuditPresent(); SamplersFull(dev, true);
     if (s_list == 2) { if (s_same) fprintf(s_listF, "    x%d %u triangles\n", s_same + 1, s_lineTris); s_same = 0; fclose(s_listF); s_listF = nullptr; s_list = 0; }
     else if (s_list == 1) { s_listF = _wfopen((g_modDir + L"draws.txt").c_str(), L"w"); s_list = s_listF ? 2 : 0; s_lastLine.clear(); s_same = 0; }
 }
