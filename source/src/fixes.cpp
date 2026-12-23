@@ -214,6 +214,11 @@ void FixesReport(FILE* f) {
     g_infTime = 0; g_infOut = g_infCalls = 0; memset(g_causes, 0, sizeof(g_causes)); g_handLights = g_eyeSeen = g_landLights = 0;
 }
 void FixesFrame() { SunNow(); DataFixes(); }
+// Water that somebody placed tells who is in it, the player too, and asks his cell how high the water stands. While he is moved
+// to another place he has no cell for a moment (a crash in a test at 0x4D5350, when he landed in such water).
+static uint8_t (__fastcall* o_InWater)(void*, void*, void*);
+static uint8_t __fastcall Hk_InWater(void* t, void* e, void* who) { const uint8_t* p = At<uint8_t*>(0x107a104); return p && !*(void* const*)(p + 0x3c) ? 0 : o_InWater(t, e, who); }
+
 void FixesInstall() {
     static const uint8_t kSun[6] = {0xd9, 0x05, 0x0c, 0xe1, 0xf5, 0x00}; s_sunY = At<float>(0xf5e10c);
     if (!memcmp((void*)0x580876, kSun, 6)) { const uint32_t to = (uint32_t)(uintptr_t)&s_sunY; s_sun = WriteMem((void*)0x580878, &to, 4); }
@@ -222,6 +227,7 @@ void FixesInstall() {
     GameCodeHook((void*)0xafba40, (void*)&Hk_Eye, (void**)&o_Eye, "the eye of the lighting");
     GameCodeHook((void*)0xb61670, (void*)&Hk_Land, (void**)&o_Land, "the lights on the land");
     GameCodeHook((void*)0x5a1e00, (void*)&Hk_CauseNew, (void**)&o_CauseNew, "who caused a shot"); GameCodeHook((void*)0x5a1cc0, (void*)&Hk_CauseLoaded, (void**)&o_CauseLoaded, "who caused a shot (loading)");
+    if (g_cfg.fixCrashes) GameCodeHook((void*)0x573170, (void*)&Hk_InWater, (void**)&o_InWater, "who is in the water");
     if (g_cfg.fixCrashes) GameCodeHook((void*)0xaab350, (void*)&Hk_Part, (void**)&o_Part, "the search for parts");
     if (g_cfg.fixZip && GameCodeHook((void*)0xb9bd50, (void*)&Hk_InfInit, (void**)&o_InfInit, "decompression") && GameCodeHook((void*)0xb9d230, (void*)&Hk_InfEnd, (void**)&o_InfEnd, "decompression"))
         GameCodeHook((void*)0xb9be60, (void*)&Hk_Inf, (void**)&o_Inf, "decompression");

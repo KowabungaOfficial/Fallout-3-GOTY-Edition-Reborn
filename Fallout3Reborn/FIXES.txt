@@ -1,8 +1,8 @@
-Fallout 3 GOTY Edition Reborn 1.05: fixes in the game's data
+Fallout 3 GOTY Edition Reborn 1.06: fixes in the game's data
 =============================================================
 
 Mistakes in the quests, conversations, scripts, perks, items and places of
-Fallout 3 and its five add-ons, put right while the game reads its files. 603
+Fallout 3 and its five add-ons, put right while the game reads its files. 4271
 records are changed, in memory only: no plugin, no file is touched, and a
 record that another mod brings its own version of is left to that mod.
 fixData=0 in Fallout3Reborn.ini turns all of it off.
@@ -163,6 +163,26 @@ World
 -----
   - 264 things that stood twice at exactly the same place, one inside the other
     (walls, rocks, rubble, clutter, furniture), are there once
+  - The land has no cracks any more where two squares of it did not meet: 1030
+    corners in 58 squares of the Wasteland
+  - 1704 things that hung in the air stand on the ground, the floor or the
+    table: 332 pieces of clutter, 221 cars, barrels and other loose things, 122
+    chairs, benches and beds, 76 boxes and lockers, 953 papers, trees, rocks
+    and other fixed things
+  - 37 things to pick up that lay under the ground or inside a table can be
+    seen and taken, among them a laser rifle, a hunting rifle, a 10mm pistol
+    and a recon helmet
+
+Paths
+-----
+  - People walk across 302 places where two pieces of the walking paths touched
+    and did not know each other
+  - 1472 links between the walking paths of neighboring places that were
+    missing, most of them where squares of the Wasteland meet
+  - 68 links in the walking paths that led to pieces that do not exist, or back
+    to the wrong one
+  - 11 doors people could come in by but not go out by: the walking paths on
+    one side ended in front of the door and did not know it
 
 Text
 ----
@@ -170,8 +190,12 @@ Text
 
 Not in here
 -----------
-This is not everything that is wrong in Fallout 3. Holes in the land, things
-that float or are sunk in it, the paths people walk on, and mistakes that only
-show when a quest is played in one certain way are mostly not covered. The
-Updated Unofficial Fallout 3 Patch, a plugin, has far more of those. Records
-that a plugin brings along are left alone by this mod.
+This is not everything that is wrong in Fallout 3. The land, the things in the
+air or in the ground and the walking paths were searched by calculation, from
+the shapes of the models, and only what is certain was changed: a thing that
+leans on a wall, hangs from a wire or lies half in a heap stays where it is,
+and paths are linked, not drawn anew, so where the game has none there still is
+none. Mistakes that only show when a quest is played in one certain way are
+mostly not covered. The Updated Unofficial Fallout 3 Patch, a plugin made by
+hand over years, has more of those. Records that a plugin brings along are left
+alone by this mod.

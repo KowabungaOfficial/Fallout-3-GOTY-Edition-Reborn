@@ -32,6 +32,17 @@ are not as it says. sc.py compiles the game's scripts (2279 of its 2303 scripts
 come out byte for byte the same), show.py prints a quest, a topic or an answer
 in readable form.
 
+tools/world found the holes in the land, the things in the air and the mistakes
+in the walking paths. It needs numpy, the pieces of the game's archives that
+hold the models (want.py says which; the remote commands part and parts cut
+them out) next to it, and FALLOUT3. rt.cpp is a small ray tracer (g++ -O3
+-shared -fPIC -o librt3.so rt.cpp). nifgeo.py and nifcol.py read what a model
+draws and what it collides with, refs.py every placed thing. seams.py closes
+the land, navfix.py makes the new links of the paths, floatfind.py to pick2.py
+let every thing down onto what is below it, trees.py and treefix.py do that for
+trees, by their foot, sunk.py and raise.py look for what is buried, holes*.py
+for rooms one can look out of. The results are in tools/fixes/fixes/world.
+
 tools/buttons/make_button_icons.py draws the PlayStation and Nintendo button
 pictures (Fallout3Reborn/buttons.bin).
 
@@ -72,9 +83,11 @@ engine.cpp
                 free ones.
   Interface lists  0xBEDC80, 0xBEE1C0 and 0xBEE3A0 change lists that another
                 thread reads; they take the lock the rest of the code uses.
+  Jumps         Havok adds gravity once a step, so the speed a jump starts
+                with was worth more at short steps. 0x96BA00 starts it; the
+                height it is given is corrected by the step's length, to what
+                60 steps a second make of it.
   Quitting      the call at 0x6EED57: settings are saved, the process ends.
-  Loading picture  its thread (0x6596B0) drew 20 pictures a second; the 50 ms
-                at 0x65975D are 8 now.
   MSAA          the engine's own (iMultiSample and the two settings next to
                 it), given to it before it makes its device.
   Fog indoors   0xAA2D00 gives the fog in use; in a room (the player's cell,
@@ -93,7 +106,8 @@ records.cpp     mistakes in the game's data. 0x447470 reads the head of every
                 left with the new record in memory, marked as packed, so that
                 it reads that instead of the file. Records are told apart by
                 the file they are in, so another mod's version of one is left
-                alone. The engine's own error log (0x887DA0, emptied in the
+                alone. Big records with small changes (land, paths) only have
+                the changed bytes in fixes.bin. The engine's own error log (0x887DA0, emptied in the
                 release version) is written to game.txt with dbgRemote=1.
 fixes.cpp       bugs of the engine itself, and the things of the add-ons that
                 belong in lists of the main game: Fallout3.esm cannot name
@@ -110,6 +124,8 @@ fixes.cpp       bugs of the engine itself, and the things of the add-ons that
   Room for grass, for shadows  0x4FC970 and 0xADD8F0 make room once, for the
                 numbers set at that moment. A change while playing went past
                 it.
+  Placed water  0x573170 asked the player's cell for the water's height when he
+                had none (while he is moved to another place).
   Values        kData: wrong ones in Fallout3.esm, replaced after loading and
                 only where the wrong one is still there.
   Decompression the engine's inflate (0xB9BD50, 0xB9BE60, 0xB9D230) is
@@ -166,9 +182,24 @@ input.cpp       XInput calls 2 and 3 of the game, SDL pads, DirectInput. The
                 (0x6276F8).
 buttons.cpp     the button pictures in Interface\Shared\InterfaceShared0.dds
                 are swapped when that texture is set.
-saves.cpp       copies of the autosave, before 0x6D5EE0 writes over it.
-                0x6D47A0 gives a save's path; it is a method and takes its
-                arguments off the stack itself.
+saves.cpp       backups of the last five saves. After 0x6D5EE0 has written one
+                it is copied to "Backup 1 - <name>", the others move on, not
+                while a menu shows the list of saves. 0x6D47A0 gives a save's
+                path; it is a method and takes its arguments off the stack
+                itself.
+hands.cpp       Head Bob and Weapon Sway. 0x77D670 sets the player's camera:
+                without head bob the way the camera's node has moved in the
+                body is left out. Without sway the hands ("Bip01 Translate")
+                are held where they are on average while the animations of
+                standing, walking, running and aiming play; shooting,
+                reloading and the like are let through. 0x701C60 gives the
+                sway of the aim (0x778A90).
+turns.cpp       the loading picture is drawn by a thread of its own (0x6596B0).
+                It is written anew here, with how it is stopped (0x657AB0): the
+                game's could sleep for 49 days, and the main thread with it.
+                The two threads draw in turns: the functions that begin a frame
+                or use a target of their own take a lock. A frame that does not
+                begin (0x879E30) is begun again after the open scene is closed.
 sound.cpp       the voices go through libvorbis 1.3.7 inside the mod (the
                 game's imports are turned to it), and Windows' own MP3 decoder
                 is put into the music's DirectShow graph before others.
@@ -191,4 +222,7 @@ by SDL, frame rates, the height of a jump and the speed of walking, the
 graphics card's time for each pass (gpu), the processor's for each function
 (samp), the textures (texaudit), the draws of one frame (draws), which answer
 somebody gives (talk, ask), whether a perk counts (perk), what the console says
-(tell), and how many data fixes were applied (records).
+(tell), how many data fixes were applied (records), the list of saves (saves),
+where a creature goes (mark, follow) and how the loading picture gets on
+(turns). If the main thread hangs for 25 seconds, the log gets the stacks of
+all threads and the game ends.

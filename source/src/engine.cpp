@@ -8,11 +8,12 @@
 #include <math.h>
 #include <algorithm>
 
-volatile bool g_dbgFreeze = false; volatile float g_dbgStep = 0.f;
+volatile bool g_dbgFreeze = false; bool g_dbgOldJump = false; volatile float g_dbgStep = 0.f;
 float g_aspect = 16.f / 9.f;
 Cam g_cam = {};
 
 static LARGE_INTEGER s_qpf;
+volatile LONG g_mainTurns;                                           // how often the main thread came round
 static int64_t s_nextFrame = 0, s_lastPresent = 0, s_lastTick = 0;
 static float s_debt = 0.f;               // real time minus the time given to the game
 float g_dt = 1.f / 60.f;                 // the frame time the game was given last
@@ -93,6 +94,7 @@ static void __fastcall Hk_TimerUpdate(BSTimer* t, void* e, uint32_t ms) {
     t->clamp = dt * 1000.f;
     ((TimerUpdate_t)0x86c280)(t, e, ms);
     { void NativeMenuFrame(); NativeMenuFrame(); }
+    SavesTick(false); InterlockedIncrement(&g_mainTurns);
     if (g_cfg.dbgRemote) { void RemoteGameTick(); RemoteGameTick(); }
 }
 // The engine's other timers (the game screen's, the menus'). Each slept until 10 ms had gone by, every frame: the game
@@ -112,6 +114,20 @@ static void __fastcall Hk_AnyTimer(BSTimer* t, void* e, uint32_t ms) {
         return;
     }
     o_TimerUpdate(t, e, ms);
+}
+// Jumps. The jump state (0x96BA00) gives the speed that reaches the jump's height, sqrt(2 g h), then the first step of falling
+// takes g dt off it before the character moves at all: a jump lost v dt / 2 of its height, 8% at 30 FPS and 0.5% at 450. The
+// speed is corrected by g (dt - 1/60) / 2, which puts every step on the path the jump has at 60 FPS: nothing changes there.
+// The height is asked for that gives this speed, and put back.
+static void (__fastcall* o_Jump)(void*, void*, uint8_t*);
+static void __fastcall Hk_Jump(void* state, void* e, uint8_t* c) {
+    float& h = *(float*)(c + 0x3cc); const float was = h, dt = *(float*)(c + 0x388);
+    if (!g_dbgOldJump) if (const uint8_t* w = ((const uint8_t* (__thiscall*)(void*))(*(void***)c)[0x98 / 4])(c)) {
+        const float* v = (const float*)(w + 0x10); const float g = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) * fabsf(*(float*)(c + 0x3d8));
+        const float up = sqrtf(2.f * fabsf(was) * g) + g * (dt - 1.f / 60.f) * 0.5f;
+        if (g > 0.01f && dt > 0.f && dt < 0.11f && up > 0.f) h = up * up / (2.f * g);
+    }
+    o_Jump(state, e, c); h = was;
 }
 static DWORD WINAPI Hk_GetTickCount() { return timeGetTime(); }       // the same clock, in steps of 1 ms
 
@@ -220,7 +236,7 @@ void PatchesUpdate() { EngineApply(false); }
 
 // Quitting: everything is saved by now. The engine would take itself apart for seconds, and often hangs doing it; Windows
 // does that by itself.
-static void __cdecl Hk_Quit() { Log("The game ends"); SettingsSave(); TerminateProcess(GetCurrentProcess(), 0); }
+static void __cdecl Hk_Quit() { Log("The game ends"); SavesTick(true); SettingsSave(); TerminateProcess(GetCurrentProcess(), 0); }
 
 // The camera's shake after an explosion: how strong (0x107B34C) and for how long (0x107B350). The controller's own shake stays.
 static void (__cdecl* o_Shake)(float, float*);
@@ -276,7 +292,7 @@ static void __fastcall Hk_World(void* t, void* e, uint32_t a, uint32_t b, uint32
     uint8_t* glow = g_cfg.sunGlare ? nullptr : At<uint8_t*>(0x107a0d8); uint32_t flags = 0;
     if (glow) for (int o : {0x68, 0x28, 0x0c}) glow = glow ? *(uint8_t**)(glow + o) : nullptr;
     if (glow) { flags = *(uint32_t*)(glow + 0x30); *(uint32_t*)(glow + 0x30) |= 1; }
-    o_World(t, e, a, b, c);
+    TurnBegin(); o_World(t, e, a, b, c); TurnEnd();
     if (glow) *(uint32_t*)(glow + 0x30) = flags;
     if (fog) { fog[0] = was[0]; fog[1] = was[1]; }
 }
@@ -311,10 +327,22 @@ static volatile LONG s_camLog = 0;
 void CamLogNow() { s_camLog = 1; }
 volatile LONG g_inWorld = 0;
 bool SceneTargetNow(IDirect3DDevice9* d); void FixHandLights();
+FILE* g_bobLog = nullptr;
+static void BobLine(const float* pos, const float* dir, const float* up) {
+    const uint8_t* p = At<uint8_t*>(0x107a104), * root = p ? *(const uint8_t* const*)(p + 0x5f0) : nullptr, * cam = At<uint8_t*>(0x107ba78), * bip = At<uint8_t*>(0x107ba80); if (!root || !cam || !bip) return;
+    static const uint8_t* wr = nullptr, * wp = nullptr; if (wr != root) { wr = root; wp = ((const uint8_t* (__cdecl*)(const void*, const char*, int))0xaab350)(root, "Weapon", 1); }
+    FILE* f = g_bobLog; LARGE_INTEGER t; QueryPerformanceCounter(&t);
+    fprintf(f, "%.5f", (double)t.QuadPart / (double)s_qpf.QuadPart); auto v = [&](const float* a, int n) { for (int i = 0; i < n; ++i) fprintf(f, " %.4f", a[i]); };
+    v((const float*)(p + 0x2c), 3); v((const float*)(p + 0x20), 3); v(pos, 3); v(dir, 3); v(up, 3);
+    for (const uint8_t* n : {root, bip, cam, wp}) if (n) { v((const float*)(n + 0x58), 3); v((const float*)(n + 0x8c), 3); v((const float*)(n + 0x68), 9); } else for (int i = 0; i < 15; ++i) fprintf(f, " 0");
+    fprintf(f, " #"); for (const uint8_t* n = wp; n; n = *(const uint8_t* const*)(n + 0x18)) { const char* nm = *(const char* const*)(n + 8); std::string t = nm ? nm : "-"; for (char& c : t) if (c == ' ') c = '_'; fprintf(f, " %s", t.c_str()); v((const float*)(n + 0x58), 3); v((const float*)(n + 0x34), 9); if (n == root) break; }
+    fprintf(f, "\n");
+}
 static void __fastcall Hk_SetCamera(uint8_t* r, void* e, float* pos, float* dir, float* up, float* right, float* fr, float* vp) {
     IDirect3DDevice9* dev = *(IDirect3DDevice9**)(r + 0x288);
     const bool screen = pos[0] == 0.f && pos[1] == 0.f && pos[2] == 1.f && dir[2] < -0.999f;       // the camera of full-screen passes
     if (dev && !*(uint8_t*)(fr + 6) && !screen && g_stage < ST_DONE && SceneTargetNow(dev)) {
+        if (g_bobLog) BobLine(pos, dir, up);
         float f[7], jx = 0, jy = 0; memcpy(f, fr, sizeof(f));
         if (AaJitter(&jx, &jy)) {
             const float w = (fr[1] - fr[0]) * 0.5f * jx, h = (fr[2] - fr[3]) * 0.5f * jy;
@@ -414,6 +442,7 @@ void EngineInstall() {
         GameCodeHook((void*)0x86c280, (void*)&Hk_AnyTimer, (void**)&o_TimerUpdate, "the engine's timers");
         Log("Clock and physics follow the real frame time");
     }
+    GameCodeHook((void*)0x96ba00, (void*)&Hk_Jump, (void**)&o_Jump, "jumps");
     WriteCall(0x499493, 0x497910, (void*)&Hk_ReflectA, "Water reflections"); WriteCall(0x4994b5, 0x497d30, (void*)&Hk_ReflectB, "Water reflections (simple)"); WriteCall(0xae8e81, 0xb1d860, (void*)&Hk_WaterCopy, "Water: the picture under it");
     GameCodeHook((void*)0x871ca0, (void*)&Hk_SetCamera, (void**)&o_SetCamera, "the renderer's camera");
     if (g_cfg.fixCrashes) {
@@ -429,7 +458,7 @@ void EngineInstall() {
     GameCodeHook((void*)0x6ecba0, (void*)&Hk_World, (void**)&o_World, "the world's picture");
     if (g_cfg.fixCrashes) WriteCall(0x6eed57, 0x61aef0, (void*)&Hk_Quit, "Quitting");
     WriteCall(0x6ed87f, 0x6192a0, (void*)&Hk_Interface, "Before the HUD");
-    DiagInstall(); WindowInstall(); InputInstall(); SoundInstall(); BlurInstall(); FixesInstall(); RecordsInstall(); AuditInstall(); NativeMenuInstall(); SavesInstall();
+    DiagInstall(); WindowInstall(); InputInstall(); SoundInstall(); BlurInstall(); FixesInstall(); RecordsInstall(); AuditInstall(); NativeMenuInstall(); SavesInstall(); HandsInstall(); TurnsInstall();
 }
 // A line for the game's console (debug remote), run as the console itself does (0x62C78A), on the game's thread.
 bool ConsoleRun(const char* line) {

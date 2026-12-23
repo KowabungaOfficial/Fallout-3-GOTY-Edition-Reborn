@@ -22,6 +22,22 @@ def apply(old,o):
                 if k==0: r.append(tuple(n))
         if keep: r.append(tuple(old[idx]))
     return r
+def diff(a,b):
+    """the bytes of b that differ from a (b may be longer): [place, count, bytes]..."""
+    if len(b)<len(a): return None
+    out=b''; k=0; n=len(b); a=a+bytes(n-len(a)); m=len(a)
+    d=[i for i in range(n) if a[i]!=b[i]] 
+    if n>m: pass
+    i=0
+    while i<len(d):
+        j=i
+        while j+1<len(d) and d[j+1]-d[j]<=6 and d[j+1]-d[i]<60000: j+=1
+        x,y=d[i],d[j]+1; out+=struct.pack('<IH',x,y-x)+b[x:y]; i=j+1
+    return out
+def patched(a,p,n):
+    r=bytearray(a+bytes(n-len(a))); o=0
+    while o<len(p): x,l=struct.unpack_from('<IH',p,o); r[x:x+l]=p[o+6:o+6+l]; o+=6+l
+    return bytes(r)
 def build(path):
     E=[]; blob=b''
     for (f,i),s in fixlib.NEW.items():
@@ -43,6 +59,9 @@ def build(path):
         head+=struct.pack('<BBHI4sIII',f,own,len(o),i,ty.encode(),f0,f1,at+len(body))
         for k,x,w,n in o:
             t=(n or w)[0]; ob=w[1] if w else b''; nb=n[1] if n else b''
+            if k==0 and len(nb)>=len(ob) and len(nb)>32 and len(ob):
+                p=diff(ob,nb)
+                if len(p)+4<len(nb): assert patched(ob,p,len(nb))==nb; k=3; nb=struct.pack('<I',len(nb))+p
             body+=struct.pack('<BBH4sIII',k,0,x,t.encode(),zlib.crc32(ob),len(ob),len(nb))+nb
     raw=head+body; open(path,'wb').write(b'F3FX'+struct.pack('<II',len(E),len(raw))+zlib.compress(raw,9))
     print(len(E),'records,',sum(len(e[6]) for e in E),'changes,',len(raw),'bytes, packed',len(zlib.compress(raw,9)))

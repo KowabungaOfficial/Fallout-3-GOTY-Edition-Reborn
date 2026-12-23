@@ -11,7 +11,7 @@
 namespace {
 #pragma pack(push, 1)
 struct Entry { uint8_t file, own; uint16_t ops; uint32_t id, type, flagsWas, flagsNow, at; };
-struct Op { uint8_t kind, pad; uint16_t index; uint32_t type, crc, was, now; };   // then `now` bytes. kind: 0 replace, 1 remove, 2 put before
+struct Op { uint8_t kind, pad; uint16_t index; uint32_t type, crc, was, now; };   // then `now` bytes. kind: 0 replace, 1 remove, 2 put before, 3 change bytes of it
 #pragma pack(pop)
 const char* const kFiles[] = {"Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm"};
 std::vector<uint8_t> s_list; const Entry* s_e = nullptr; uint32_t s_n = 0; uint8_t s_maybe[8192]; std::vector<uint8_t> s_done;   // 1 applied, 2 did not fit
@@ -54,6 +54,12 @@ bool Apply(const Entry& e, const uint8_t* d, uint32_t n, std::vector<uint8_t>& o
             else {
                 if (end || !keep || type != o.type || len != o.was || zng_crc32(0, v, len) != o.crc) return false;
                 keep = false; if (o.kind == 0) put(o.type, nv, o.now);
+                if (o.kind == 3) {                          // the new length, then pieces: where, how many, the bytes
+                    const uint32_t len2 = *(const uint32_t*)nv; if (len2 < len) return false;
+                    std::vector<uint8_t> t(len2); memcpy(t.data(), v, len);
+                    for (uint32_t a = 4; a + 6 <= o.now;) { const uint32_t at = *(const uint32_t*)(nv + a); const uint32_t cnt = *(const uint16_t*)(nv + a + 4); a += 6; if (at + cnt > len2 || a + cnt > o.now) return false; memcpy(t.data() + at, nv + a, cnt); a += cnt; }
+                    put(o.type, t.data(), len2);
+                }
             }
             q = nv + o.now; --left;
         }

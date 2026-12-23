@@ -252,3 +252,73 @@ def like(x,other,*types):
             i=k[-1]+1 if k else next(i for i,q in enumerate(s) if q[0] in('TCLF','SCHR'))
             s[i:i]=[[t,v] for v in add]
     each(x,f)
+
+# ---- land and walking paths
+import json,os
+def last(i): return db.G[i][-1]
+def world(n): return json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'fixes','world',n)))
+def land(i,points):
+    """points of a square of land: [row, column, height now, height then, normal]"""
+    r=last(i); s=S(r); k=nth(s,'VHGT',0); v=s[k][1]; off,=struct.unpack_from('<f',v); d=[x-256 if x>127 else x for x in v[4:4+1089]]; h=[[0]*33 for _ in range(33)]; c0=0
+    for a in range(33):
+        c0+=d[33*a]; c=c0
+        for b in range(33):
+            if b: c+=d[33*a+b]
+            h[a][b]=c
+    m=nth(s,'VNML',0); n=bytearray(s[m][1])
+    for a,b,was,now,*nn in points:
+        if abs((h[a][b]+off)*8-was)>1: raise Bad('%r: height %d %d is %g, not %g'%(r,a,b,(h[a][b]+off)*8,was))
+        h[a][b]=round(now/8-off)
+        if nn: n[3*(33*a+b):3*(33*a+b)+3]=struct.pack('<3b',*nn)
+    o=[]
+    for a in range(33):
+        for b in range(33): o.append(h[a][b]-(h[a][b-1] if b else h[a-1][0] if a else 0))
+    if max(map(abs,o))>127: raise Bad('%r: too steep'%r)
+    s[k][1]=v[:4]+struct.pack('<1089b',*o)+v[4+1089:]; s[m][1]=bytes(n); CNT['LAND']+=1
+def rawid(f,g):
+    """a form's number as file f writes it"""
+    if g>>24==0: return g
+    if g>>24==f: return 0x1000000|(g&0xffffff)
+    raise Bad('%08x cannot be named in %s'%(g,db.FILES[f]))
+class Mesh:
+    """a path mesh that is being changed"""
+    all={}
+    def __new__(c,i):
+        if i in c.all: return c.all[i]
+        m=object.__new__(c); c.all[i]=m; m.r=r=last(i); m.i=i; m.t=bytearray(r.get('NVTR')); m.x=bytearray(r.get('NVEX') or b''); m.d=bytearray(r.get('NVDP') or b''); m.to=set(); m.off=set(); m.doors=set(); return m
+    def edge(m,k,j): return struct.unpack_from('<h',m.t,16*k+6+2*j)[0]
+    def flags(m,k): return struct.unpack_from('<I',m.t,16*k+12)[0]
+    def set(m,k,j,e,ext):
+        struct.pack_into('<h',m.t,16*k+6+2*j,e); f=m.flags(k); struct.pack_into('<I',m.t,16*k+12,f|1<<j if ext else f&~(1<<j))
+    def open(m,k,j): return m.edge(k,j)<0 and not m.flags(k)>>j&1
+    def link(m,k,j,o,q):
+        if not m.open(k,j): raise Bad('%r: edge %d of triangle %d is not open'%(m.r,j,k))
+        n=len(m.x)//10; m.x+=struct.pack('<IIH',0,rawid(m.r.f,o),q); m.set(k,j,n,True); m.to.add(o)
+    def door(m,k,d): m.d+=struct.pack('<IHH',rawid(m.r.f,d),k,0); struct.pack_into('<I',m.t,16*k+12,m.flags(k)|0x400); m.doors.add(d)
+def paths_write():
+    """puts the changed meshes back, and the new links into the table of connections"""
+    tab={}
+    for r in db.G[0x14b92]:
+        for k,(t,v) in enumerate(r.S):
+            if t=='NVCI': tab[r.ref(v)]=(r,k)
+    for i,m in sorted(Mesh.all.items()):
+        s=S(m.r); d=bytearray(s[nth(s,'DATA',0)][1]); s[nth(s,'NVTR',0)][1]=bytes(m.t); CNT['NAVM']+=1
+        def put(t,v,after):
+            k=[a for a,x in enumerate(s) if x[0]==t]
+            if k: s[k[0]][1]=bytes(v)
+            elif v: s.insert(max(a for a,x in enumerate(s) if x[0] in after)+1,[t,bytes(v)])
+        put('NVDP',m.d,('NVTR','NVCA','NVVX','DATA')); put('NVEX',m.x,('NVTR','NVCA','NVDP','NVGD','DATA','NVVX'))
+        struct.pack_into('<I',d,12,len(m.x)//10); struct.pack_into('<I',d,20,len(m.d)//8); s[nth(s,'DATA',0)][1]=bytes(d)
+        if not(m.to or m.doors): continue
+        r,k=tab[i]; t=S(r); v=t[k][1]; L=[]; o=4
+        for _ in range(3): n,=struct.unpack_from('<I',v,o); L.append(list(struct.unpack_from('<%dI'%n,v,o+4))); o+=4+4*n
+        for g in sorted(m.to):
+            g=rawid(r.f,g)
+            if g not in L[0]: L[0].append(g)
+        for g in sorted(m.doors):
+            g=rawid(r.f,g)
+            if g not in L[2]: L[2].append(g)
+        t[k][1]=v[:4]+b''.join(struct.pack('<I%dI'%len(l),len(l),*l) for l in L)
+def shift(i,dz):
+    """puts a placed thing up or down"""
+    r=last(i); s=S(r); k=nth(s,'DATA',0); v=s[k][1]; z,=struct.unpack_from('<f',v,8); s[k][1]=v[:8]+struct.pack('<f',z+dz)+v[12:]; CNT['REFR']+=1

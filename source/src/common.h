@@ -17,7 +17,7 @@
 #include <vector>
 
 #define F3R_NAME    "Fallout 3 GOTY Edition Reborn"
-#define F3R_VERSION "1.05"
+#define F3R_VERSION "1.06"
 
 // ---------------------------------------------------------------- logging
 void Log(const char* fmt, ...);
@@ -92,7 +92,8 @@ struct Settings {
     // the rest
     int   skipIntro   = 0;     // the title cards at the start
     int   skipLauncher = 1;
-    int   autosaveCopies = 1;  // the two autosaves before the current one are kept
+    int   headBob = 1, weaponSway = 1;      // 1: as in the game
+    int   saveBackups = 1;     // copies of the last five saves
     int   cursorFix   = 1;     // menus on wide screens: the cursor moves evenly in both directions
     int   mouseAccel  = 0;     // the game's mouse acceleration
     int   dxvkHud     = 0;
@@ -156,7 +157,7 @@ struct Cam { float vp[16]; float view[16]; float proj[16]; float pos[3], org[3];
 extern Cam g_cam;                // this frame's world camera, without TAA's offset
 bool MenuModeNow();              // a menu is up (the world stands still)
 void NativeMenuInstall();        // the pages in the game's Settings
-void RecordsReport(FILE* f, bool all); void RecordsClose(); void SavePath(const char* name, char* out); void SavesInstall();             // autosave copies
+void RecordsReport(FILE* f, bool all); void RecordsClose(); void SavePath(const char* name, char* out); void HandsInstall(); void TurnsInstall(); void TurnBegin(); void TurnEnd(); void TurnsReport(FILE* f); void SavesInstall(); void SavesTick(bool end); extern bool g_dbgOldJump;      // backups of saves
 // Controller buttons (input.cpp): the ten buttons that can be given other jobs, in the order A, B, X, Y, LB, RB, LT,
 // RT, L3, R3. PadMap(out): for each of the game's buttons, the pad's button that does its job now (Swap A and B
 // included). PadMapSet(game, pad): gives the game's button to that pad button (the button that had it takes the old one).
@@ -196,6 +197,7 @@ void RendererFrame(IDirect3DDevice9* dev);
 void RendererLost();
 void RendererReset(IDirect3DDevice9* dev);
 extern HWND g_hwnd;
+bool ReadMem(uint32_t a, void* o, size_t n);      // false when that memory is not there
 extern bool g_usingDxvk;
 extern const char* g_rendererNote;
 

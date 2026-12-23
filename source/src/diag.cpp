@@ -27,20 +27,19 @@ static LONG CALLBACK VectoredHandler(EXCEPTION_POINTERS* ep) {
         ep->ExceptionRecord->NumberParameters > 0 ? (void*)ep->ExceptionRecord->ExceptionInformation[0] : nullptr,
         ep->ExceptionRecord->NumberParameters > 1 ? (void*)ep->ExceptionRecord->ExceptionInformation[1] : nullptr,
         c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi, c->Ebp, c->Esp);
-    // a few return addresses from the stack
-    DWORD* sp = (DWORD*)c->Esp;
-    int shown = 0;
-    for (int i = 0; i < 256 && shown < 8; ++i) {
-        MEMORY_BASIC_INFORMATION mbi;
-        if (!VirtualQuery(sp + i, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT) break;
-        DWORD v = sp[i];
-        MEMORY_BASIC_INFORMATION mi;
-        if (VirtualQuery((void*)v, &mi, sizeof(mi)) && (mi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE))) {
-            char w[300]; DescribeAddress((void*)v, w, sizeof(w));
-            Log("    stack: %s", w);
-            ++shown;
-        }
+    // return addresses from the stack: places in code right after a call
+    static const uint32_t kMain = 0x108f048; uint32_t ren = 0, st[3] = {}; if (ReadMem(kMain, &ren, 4) && ren) { ReadMem(ren + 0x200, &st[0], 4); ReadMem(ren + 0x208, &st[1], 4); ReadMem(ren + 0x80 + 0xc, &st[2], 4); }
+    Log("    thread %lu, the window's %lu; renderer: frame %u, target %u, held by %u", GetCurrentThreadId(), g_hwnd ? GetWindowThreadProcessId(g_hwnd, nullptr) : 0, st[0], st[1] & 0xff, st[2]);
+    int shown = 0; char line[1400] = ""; size_t len = 0;
+    for (int i = 0; i < 1500 && shown < 28; ++i) {
+        uint32_t v = 0; uint8_t k[7]; if (!ReadMem(c->Esp + 4 * i, &v, 4)) break;
+        MEMORY_BASIC_INFORMATION mi; if (v < 0x10000 || !VirtualQuery((void*)(uintptr_t)v, &mi, sizeof(mi)) || mi.State != MEM_COMMIT || !(mi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE)) || !ReadMem(v - 7, k, 7)) continue;
+        const bool call = k[2] == 0xe8 || (k[1] == 0xff && (k[2] & 0x38) == 0x10) || (k[4] == 0xff && (k[5] & 0x38) == 0x10) || (k[5] == 0xff && (k[6] & 0x38) == 0x10) || (k[3] == 0xff && (k[4] & 0x38) == 0x10) || (k[0] == 0xff && (k[1] & 0x38) == 0x10);
+        if (!call) continue;
+        char w[300]; DescribeAddress((void*)(uintptr_t)v, w, sizeof(w)); if (!strncmp(w, "Fallout3.exe+", 13)) snprintf(w, sizeof w, "%06X", v);
+        len += snprintf(line + len, sizeof line - len, " %s", w); ++shown; if (len > sizeof line - 80) break;
     }
+    Log("    stack:%s", line);
     return EXCEPTION_CONTINUE_SEARCH;
 }
 

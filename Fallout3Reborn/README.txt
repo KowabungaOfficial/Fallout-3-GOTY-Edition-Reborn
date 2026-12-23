@@ -1,4 +1,4 @@
-Fallout 3 GOTY Edition Reborn 1.05
+Fallout 3 GOTY Edition Reborn 1.06
 ==================================
 
 Modern PC fixes and options for Fallout 3 (GOG, Game of the Year Edition,
@@ -51,8 +51,9 @@ Frame rate
     the game back at about 170 FPS on the PC this was made on. They get the
     real time too
   - Physics makes one step per frame of the frame's own length. Measured:
-    walking is as fast at 230 FPS as at 60, jumps are the same height within
-    8% from 30 to 450 FPS
+    walking is as fast at 230 FPS as at 60. A jump is as high at every rate as
+    it is at 60, standing and running: 61.5 units from 30 to 520 FPS (it was
+    59 to 64)
   - Water you can not see costs nothing any more: the engine drew the world a
     second time for its reflections and copied the picture for it, every frame
   - Limit: the screen's rate, 30 to 360, or none
@@ -100,6 +101,9 @@ One switch each
     grading, fog outdoors, heat haze, sun glare, sun rays, blood on the
     screen, camera shake, ambient occlusion, vignette, film grain, chromatic
     aberration, dithering, idle camera
+  - Head Bob (Camera page): the view going up and down with each step
+  - Weapon Sway (Camera page): the hands and the weapon moving while you stand,
+    walk, run and aim. Shots, reloading and blows look as ever
   - Color Tint: the color the game lays over each place (green in the
     Wasteland, brown in Megaton, blue in some metros)
   - Fog Indoors: the fog in rooms, tunnels and caves, and the drifting sheets
@@ -141,7 +145,7 @@ Fixes
     though they have damage for one; Grape, Berry and Orange Mentats never
     made addicted; the Nuka-Grenade's fire, the turrets' lasers and The
     Shocker did damage of the wrong kind
-  - Quests, conversations, scripts, perks, items and places: 603 records of
+  - Quests, conversations, scripts, perks, items and places: 4,271 records of
     the game and its add-ons are put right while the game reads them. The list
     is in FIXES.txt. No cut content comes back. fixData=0 in
     Fallout3Reborn.ini turns it off
@@ -150,6 +154,12 @@ Fixes
     the interface's lists were changed by two threads at once; resetting the
     controls after changing between controller and keyboard; the settings the
     engine needs on processors with many cores
+  - The game could freeze in a loading screen for good. The thread that draws
+    the loading picture asked for the time twice, and when it passed in between
+    it slept for 49 days, and the game waited for it. The mistake is the
+    game's; the mod's exact clock made it more likely up to version 1.05.
+    That thread is written anew, and it takes turns with the rest of the game
+    when it draws (seen in tests: one crash and one freeze in some 900 loads)
   - A guard against a crash seen once in tests, when somebody changed his
     weapon while his place was left behind
   - Versions 1.01 to 1.03 crashed one or two loads after Grass Density was
@@ -170,8 +180,11 @@ Fixes
     screen's window and send the game to the background
   - Intel graphics are shown to the game as a card it knows, as the usual fix
     for its crashes there does. Not tested, for want of such a computer
-  - Copies of the autosave: the two before the current one are kept as
-    autosave-previous1 and autosave-previous2, in the game's own Load list
+  - Backups of the last five saves: after every save, by hand, quick or auto,
+    a copy is kept as Backup 1 (the newest) to Backup 5, with the save's name,
+    in the game's own Load list. It is loaded like any other save. The copies
+    of the autosave that versions 1.00 to 1.05 made count as backups now.
+    (Camera page, Save Backups, turns this off)
   - No mouse acceleration; the menus' cursor is as fast up and down as to the
     sides
   - Radios and other muffled sounds are not made quieter on top (Audio page,
