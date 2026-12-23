@@ -16,7 +16,7 @@
 #include <vector>
 
 #define F3R_NAME    "Fallout 3 GOTY Edition Reborn"
-#define F3R_VERSION "1.01"
+#define F3R_VERSION "1.02"
 
 // ---------------------------------------------------------------- logging
 void Log(const char* fmt, ...);
@@ -69,6 +69,8 @@ struct Settings {
     // the game's effects
     int   motionBlur = 1, dof = 1, bloom = 1, sunbeams = 0, heat = 1, radialBlur = 1, colorGrade = 1, eyeAdapt = 1, fog = 1, sunGlare = 1, screenBlood = 1;
     // the mod's effects
+    float shine       = 1.f;     // specular light on surfaces, 0 none
+    float highlights  = 0.f;     // 0 to 1: how much what is brighter than white is held back
     float sharpen     = 0.f;
     int   vignetteOn  = 0, chromaOn = 0, grainOn = 0;
     float vignette    = 0.35f, chroma = 0.3f, grain = 0.25f;

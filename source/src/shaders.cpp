@@ -187,6 +187,7 @@ float4 cC : register(c19);       // saturation, middle grey, contrast, brightnes
 float4 cT : register(c20);       // tint, how much of it
 float4 cF : register(c22);       // fade
 float4 cX : register(c28);       // bloom, the brightness instead of the eye's (0: the eye's), dither, noise
+float4 cS : register(c29);       // highlights: where they begin to be held back, 1 - that, on
 #ifdef AO
 sampler2D sZ : register(s8);     // the scene's depth
 sampler2D sAo : register(s9);    // occlusion, distance (half size)
@@ -224,6 +225,11 @@ float4 main(float2 uv0 : TEXCOORD0, float2 uv1 : TEXCOORD1) : COLOR {
     c = (c * cC.w - cC.y) * cC.z + cC.y;
     c = lerp(c, cF.rgb, cF.a);
 #endif
+    if (cS.z > 0) {                      // sunlit ground goes far over white: what is over the start comes ever slower towards it
+        float4 v = float4(c, max(max(c.r, max(c.g, c.b)), 0.001));
+        float4 w = min(v, cS.x) + cS.y * (1 - exp(-max(v - cS.x, 0) / cS.y));
+        c = lerp(w.rgb, c * (w.w / v.w), saturate(1.1 - 1.2 * (1 - min(c.r, min(c.g, c.b)) / v.w)));      // sky and ground keep their tint, fire its yellow
+    }
     float2 n = frac(uv1 * cX.w * float2(12.9898, 78.233) + cX.w);
     float n1 = frac(sin(dot(n, float2(127.1, 311.7))) * 43758.5453), n2 = frac(sin(dot(n, float2(269.5, 183.3))) * 28001.8384);
     c += (n1 - n2) * cX.z;
@@ -343,6 +349,7 @@ struct FxSwap {
             float c1[4]; d->GetPixelShaderConstantF(1, c1, 1);
             const float x[4] = {g_cfg.bloom ? 1.f : 0.f, g_cfg.eyeAdapt ? 0.f : std::max(c1[0], s_fixedLum), g_cfg.dither ? 1.f / 255.f : 0.f, 1.f + (n % 61) * 0.37f};
             d->SetPixelShaderConstantF(28, x, 1);
+            const float soft = std::min(1.f, std::max(0.f, g_cfg.highlights)), hs[4] = {0.8f - 0.5f * soft, 0.2f + 0.5f * soft, soft > 0.f ? 1.f : 0.f, 0}; d->SetPixelShaderConstantF(29, hs, 1);
             ao = SceneAoWaits(); if (ao) SceneAoBind(d);
             to = s_final[(s_fx == FX_FINALCIN && g_cfg.colorGrade) + 2 * ao];
             if (g_hdrLog) {

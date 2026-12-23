@@ -22,7 +22,7 @@ static const Field kFields[] = {
     FI("Shadows", canopy), FI("Shadows", ao), FF("Shadows", aoStrength), FI("Shadows", selfShadow), FI("Effects", motionBlur),
     FI("Effects", dof), FI("Effects", bloom), FI("Effects", sunbeams), FI("Effects", heat),
     FI("Effects", radialBlur), FI("Effects", colorGrade), FI("Effects", eyeAdapt), FI("Effects", fog),
-    FI("Effects", sunGlare), FI("Effects", screenBlood), FF("Effects", sharpen),
+    FI("Effects", sunGlare), FI("Effects", screenBlood), FF("Effects", shine), FF("Effects", highlights), FF("Effects", sharpen),
     FI("Effects", vignetteOn), FI("Effects", chromaOn), FI("Effects", grainOn), FF("Effects", vignette),
     FF("Effects", chroma), FF("Effects", grain), FI("Effects", dither), FF("Effects", brightness),
     FF("Effects", contrast), FF("Effects", saturation), FF("Effects", vibrance), FF("Effects", gamma),
@@ -106,7 +106,7 @@ static void Look(Settings& s, int v) {
     s.ao = m ? d.ao : 0; s.aoStrength = d.aoStrength;
     s.motionBlur = s.dof = s.bloom = s.heat = s.radialBlur = s.colorGrade = s.eyeAdapt = s.fog = s.sunGlare = s.screenBlood = 1; s.sunbeams = 0;
     s.sharpen = 0.f; s.vignetteOn = s.chromaOn = s.grainOn = 0; s.dither = 1;
-    s.brightness = 0.f; s.contrast = s.saturation = s.gamma = 1.f; s.vibrance = s.temperature = 0.f;
+    s.brightness = 0.f; s.contrast = s.saturation = s.gamma = 1.f; s.vibrance = s.temperature = 0.f; s.shine = 1.f; s.highlights = 0.f;
 }
 void SettingsLook(int v) { Look(g_cfg, v); }
 int SettingsLookNow() {

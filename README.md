@@ -31,6 +31,7 @@ Features
 - **Ambient occlusion**, new to this game, and sun rays (off as it comes).
 - **Draw distances** beyond Ultra for objects, people, items, land, trees, grass and lights, denser grass, more bullet holes and blood, better water reflections, 16x texture filtering.
 - **One switch each:** motion blur, depth of field, hit blur, bloom, eye adaptation, color grading, fog, heat haze, sun glare, sun rays, blood on the screen, camera shake, ambient occlusion, vignette, film grain, chromatic aberration, dithering and the idle camera, plus sharpening, contrast, saturation, vibrance, gamma and warmth.
+- **Bright ground and shiny textures:** Soft Highlights brings back the detail where sunlit ground turns white (the HDR light goes far over what a screen can show), and Surface Shine turns down or off the bright specular glow on objects. Both keep the game's own look until they are changed.
 - **Overall look:** one switch between the game's original look and the mod's improved one.
 - **Controllers:** Xbox, DualShock 4, DualSense, Switch Pro and most others, with their own button pictures in the game's style. The prompts follow what was used last, controller or keyboard. Every action can have another button (Controls, Action Mapping).
 - **Copies of the autosave:** the two before the current one are kept and are in the game's own Load list.
@@ -64,7 +65,7 @@ In the game: Settings, in the main menu or the pause menu.
 | Graphics | Resolution, display mode, render scale, renderer, V-Sync, frame rate limit, anti-aliasing, TAA sharpness, TAA with SMAA, texture filter, frame rate counter, overall look |
 | Detail | Distances for objects, characters, items, land, trees, grass and lights, grass density, bullet holes and blood, water |
 | Shadows | Shadows, detail, edges, distance, count, self-shadows, tree shadows, ambient occlusion and its strength |
-| Effects | Motion blur, depth of field, hit blur, bloom, eye adaptation, color grading, fog, heat haze, sun glare, sun rays, blood on screen, camera shake |
+| Effects | Motion blur, depth of field, hit blur, bloom, soft highlights, surface shine, eye adaptation, color grading, fog, heat haze, sun glare, sun rays, blood on screen, camera shake |
 | Picture | Sharpening, vignette, film grain, chromatic aberration, contrast, saturation, vibrance, gamma, warmth, dithering |
 | Camera | Field of view, weapon view, idle camera, wide screen HUD, skip title cards, autosave copies, mouse acceleration |
 | Controller | Button pictures, follow last used, look speeds, stick response, dead zones, inverted look, vibration, swap A and B, PlayStation and Switch pads |

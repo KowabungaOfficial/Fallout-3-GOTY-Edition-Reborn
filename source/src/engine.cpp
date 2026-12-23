@@ -234,6 +234,10 @@ static void __fastcall Hk_World(void* t, void* e, uint32_t a, uint32_t b, uint32
     if (fog) { fog[0] = was[0]; fog[1] = was[1]; }
 }
 
+// The shine of surfaces (specular light): 0xAE9F70 tells how much of it is left at an object's distance.
+static float (__fastcall* o_Shine)(void*);
+static float __fastcall Hk_Shine(void* p) { return o_Shine(p) * std::min(1.f, std::max(0.f, g_cfg.shine)); }
+
 // WinMain's check whether the launcher has to run first (0x48FEE0: "is the graphics card the one in FalloutPrefs.ini").
 // It comes right after the INI files were read and before anything uses them. The launcher is not needed any more.
 static uint32_t __cdecl Hk_LauncherCheck() {
@@ -355,6 +359,7 @@ void EngineInstall() {
         GameCodeHook((void*)0xbee3a0, (void*)&Hk_UiTree, (void**)&o_UiTree, "the interface's list");
     }
     GameCodeHook((void*)0x6806f0, (void*)&Hk_SaveIni, (void**)&o_SaveIni, "the settings file");
+    GameCodeHook((void*)0xae9f70, (void*)&Hk_Shine, (void**)&o_Shine, "the shine of surfaces");
     GameCodeHook((void*)0x492e70, (void*)&Hk_ScreenBlood, (void**)&o_ScreenBlood, "blood on the screen");
     GameCodeHook((void*)0x727dd0, (void*)&Hk_Shake, (void**)&o_Shake, "the camera's shake");
     GameCodeHook((void*)0x6ecba0, (void*)&Hk_World, (void**)&o_World, "the world's picture");

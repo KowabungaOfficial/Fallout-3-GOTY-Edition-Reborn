@@ -52,6 +52,8 @@ engine.cpp
   Water         the culling for the reflections (0x499493, 0x4994B5) and the
                 copy of the scene for bent light (0xAE8E81) are left out while
                 the graphics card counts no pixel of the water (shaders.cpp).
+  Shine         0xAE9F70 tells how much specular light is left at a distance;
+                Surface Shine scales it.
   Task queue    the main thread's queue of work from other threads (vtable
                 0xE112A8/AC) took its entries from a 4 MB heap that could run
                 over (about 140,000 entries in one frame after a jump across
@@ -73,7 +75,9 @@ targets.cpp     the game's one depth buffer is made as a texture (INTZ), so
 shaders.cpp     names the game's shaders (from shaderpackage), swaps its last
                 full-screen pass (bloom, eye adaptation, color grading), heat
                 haze and the shadow filter. With DXVK and TAA the last pass
-                puts the ambient occlusion on as well.
+                puts the ambient occlusion on as well. Soft Highlights is in
+                this pass too: past a start value, colours come ever slower
+                towards white.
 postfx.cpp      FXAA, SMAA, Temporal SMAA, TAA, the Picture page. With TAA the
                 game's last pass draws into a texture instead of the back
                 buffer. SMAA fills in what TAA has no history for, in squares

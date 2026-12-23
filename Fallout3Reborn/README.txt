@@ -1,4 +1,4 @@
-Fallout 3 GOTY Edition Reborn 1.01
+Fallout 3 GOTY Edition Reborn 1.02
 ==================================
 
 Modern PC fixes and options for Fallout 3 (GOG, Game of the Year Edition,
@@ -82,6 +82,11 @@ One switch each
     grading, fog, heat haze, sun glare, sun rays, blood on the screen, camera
     shake, ambient occlusion, vignette, film grain, chromatic aberration,
     dithering, idle camera
+  - Soft Highlights (Effects page, Off to 100%): sunlit ground turned white
+    where the HDR light goes far over what a screen can show; this holds it
+    back and the detail returns. Off is the game's own picture
+  - Surface Shine (Effects page, 100% to Off): the bright specular glow on
+    metal, stone and other objects
   - Heat haze off leaves stealth fields as they are, so nobody turns
     invisible with it
   - Sun rays are the mod's own and off as it comes: the engine has a pass for

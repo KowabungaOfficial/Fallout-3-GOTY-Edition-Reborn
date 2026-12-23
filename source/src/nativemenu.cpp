@@ -73,6 +73,8 @@ static void Build() {
     Steps("Occlusion Strength", PG_SHADOWS, F(aoStrength), 0.25f, 2.f, 0.25f, "%.0f%%", 100);
     // Effects
     OnOff("Motion Blur", PG_EFFECTS, I(motionBlur)); OnOff("Depth of Field", PG_EFFECTS, I(dof)); OnOff("Hit Blur", PG_EFFECTS, I(radialBlur)); OnOff("Bloom", PG_EFFECTS, I(bloom));
+    { const std::vector<float> v = {0, 0.25f, 0.5f, 0.75f, 1}; const std::vector<const char*> n = {"Off", "25%", "50%", "75%", "100%"};
+      Add("Soft Highlights", PG_EFFECTS, F(highlights), false, v, n); Add("Surface Shine", PG_EFFECTS, F(shine), false, v, n); }
     OnOff("Eye Adaptation", PG_EFFECTS, I(eyeAdapt)); OnOff("Color Grading", PG_EFFECTS, I(colorGrade)); OnOff("Fog", PG_EFFECTS, I(fog)); OnOff("Heat Haze", PG_EFFECTS, I(heat));
     OnOff("Sun Glare", PG_EFFECTS, I(sunGlare)); OnOff("Sun Rays", PG_EFFECTS, I(sunbeams)); OnOff("Blood on Screen", PG_EFFECTS, I(screenBlood)); OnOff("Camera Shake", PG_EFFECTS, I(cameraShake));
     // Picture
@@ -103,7 +105,7 @@ static void Build() {
 
 // ------------------------------------------------------------------ reading and applying
 static std::vector<std::pair<UserOption*, int>> s_live;           // the entries that exist now, and their settings
-static bool s_needRestart = false, s_changed = false; static int s_page = 0;
+static bool s_needRestart = false, s_changed = false; static int s_page = 0; static DWORD s_changedAt = 0;
 static float Get(const Def& d) {
     if (d.off == kSize) { for (size_t i = 0; i < s_sizes.size(); ++i) if (s_sizes[i] == std::make_pair(g_cfg.width, g_cfg.height)) return (float)i; return 0; }
     if (d.off == kLook) return (float)SettingsLookNow();
@@ -121,7 +123,7 @@ static void __cdecl Changed(UserOption* o) {
     if (At<uint32_t>((uint32_t)(uintptr_t)m + 0x1a0) & 0x20) {     // the player changed it (or chose Defaults)
         const int i = std::max(0, std::min(o->value, (int)d->v.size() - 1));
         if (Nearest(*d, Get(*d)) == i && d->off != kLook) return;
-        Put(*d, d->v[i]); s_changed = true;
+        Put(*d, d->v[i]); s_changed = true; s_changedAt = GetTickCount();
         if (d->restart) s_needRestart = true;
         PatchesUpdate();
     } else {
@@ -157,9 +159,9 @@ static void __fastcall Hk_MenuMade(void* m, void* e, uint32_t a, uint32_t b) { T
 template <int P> static void __cdecl Open() { ShowPage(P); }
 static bool InGameNow() { uint8_t* m = Menu(); return m && (At<uint32_t>((uint32_t)(uintptr_t)m + 0x1a0) & 1); }
 static void __cdecl RestartAnswer() { const char a = ((char (__cdecl*)())0x619750)(); Log("Restart question: answer %d", a); if (a == 1) RestartGame(); }
-static void AskRestart() {
+static void AskRestart(bool playing) {
     ((uint32_t (__cdecl*)(const char*, void*, void*, void*, int, int, const char*, const char*, int))0x619700)(
-        InGameNow() ? "Some of these changes are used after the game is started again. Progress since your last save is lost if you restart now." : "Some of these changes are used after the game is started again.",
+        playing ? "Some of these changes are used after the game is started again. Progress since your last save is lost if you restart now." : "Some of these changes are used after the game is started again.",
         nullptr, nullptr, (void*)&RestartAnswer, 0, 0x17, "Later", "Restart now", 0);
 }
 static void (__cdecl* o_Back)();
@@ -169,7 +171,13 @@ static void __cdecl Hk_Back() {
     if (!page) return;
     s_page = 0;
     if (s_changed) { s_changed = false; SettingsSave(); }
-    if (s_needRestart) { s_needRestart = false; AskRestart(); }
+    if (s_needRestart) { s_needRestart = false; AskRestart(InGameNow()); }
+}
+// Escape in the pause menu closes all of it at once, without Back.
+static void SaveChanges() {
+    const bool open = Menu() != nullptr;
+    if (s_changed && (!open || GetTickCount() - s_changedAt > 1000)) { s_changed = false; SettingsSave(); }
+    if (s_page && !open) { s_page = 0; if (s_needRestart) { s_needRestart = false; AskRestart(true); } }
 }
 static int Append(uint32_t array, void* e) { const int i = ((int (__fastcall*)(void*, void*))0x5e5350)((void*)(uintptr_t)array, nullptr); At<void**>(array + 4)[i] = e; return i; }
 static void* Alloc(int n) { return ((void* (__fastcall*)(void*, void*, int))0x86b930)((void*)0x1090a78, nullptr, n); }
@@ -223,6 +231,7 @@ void NativeMenuFrame() {
     static bool was = false; extern volatile bool g_escHeld; const bool now = g_escHeld;
     if (now && !was) { uint8_t* m = Menu(); if (m && !InGameNow() && !((bool (__cdecl*)(int, int))0x61ac60)(0x3e9, 0)) Hk_Back(); }
     was = now;
+    SaveChanges();
     if (g_cfg.fixCrashes) PipBoyPages();
     // the title cards before the main menu: on to the last one, as a key press does
     static int cards = 0; uint8_t* load = At<uint8_t*>(0x10769ac);
