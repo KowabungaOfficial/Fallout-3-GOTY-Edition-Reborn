@@ -53,7 +53,7 @@ static void LoadOwnXInput() {
 // through XInput or one of these. Its kind (PlayStation, Nintendo or Xbox-style) picks the button pictures the
 // prompts show (buttons.cpp), so plugging a pad in or pressing a button on another changes them at once.
 static bool s_sdlInit = false, s_sdlFailed = false;
-struct SdlPad { SDL_Gamepad* gc; SDL_JoystickID id; std::string name; int style; DWORD active; };
+struct SdlPad { SDL_Gamepad* gc; SDL_JoystickID id; std::string name; int style; DWORD active; int gyro = 0; };      // gyro: its turning is reported
 static std::vector<SdlPad> s_pads;
 static int s_cur = -1;                 // the pad of s_pads that is used last (-1: none)
 static DWORD s_lastSdlUpdate = 0;
@@ -138,6 +138,20 @@ static void SdlClose(SDL_JoystickID id) {
         }
 }
 
+// Aiming by turning the controller (DualShock 4, DualSense, Switch). Each report is the speed it turns with; the sums go to the
+// player's view (play.cpp). Lying still, the sensor has a small speed of its own: that is found and taken off by itself.
+static float s_turned[2] = {}; float g_gyroTest[2] = {};
+static void GyroReport(const SDL_GamepadSensorEvent& e) {
+    static Uint64 last = 0; static float bias[3] = {}, mean[3] = {}, still = 0;
+    const Uint64 at = e.sensor_timestamp ? e.sensor_timestamp : e.timestamp; const float dt = last && at > last ? std::min(0.05f, (float)((at - last) * 1e-9)) : 0.f; last = at; if (dt <= 0) return;
+    const float k = 1.f - expf(-dt * 4.f); bool calm = true; float w[3], m = 0;
+    for (int i = 0; i < 3; ++i) { if (fabsf(e.data[i] - mean[i]) > 0.009f || fabsf(mean[i]) > 0.06f) calm = false; mean[i] += (e.data[i] - mean[i]) * k; }
+    still = calm ? still + dt : 0; if (still > 1.f) for (int i = 0; i < 3; ++i) bias[i] = mean[i];
+    for (int i = 0; i < 3; ++i) { w[i] = e.data[i] - bias[i]; m += w[i] * w[i]; }
+    m = sqrtf(m); const float fine = std::min(1.f, m / 0.035f);             // the hand's trembling counts less
+    s_turned[0] += w[1] * fine * dt; s_turned[1] += w[0] * fine * dt;        // to the left, up
+}
+bool GyroTake(float* turned) { Lock(); const bool any = s_turned[0] != 0 || s_turned[1] != 0; memcpy(turned, s_turned, 8); s_turned[0] = s_turned[1] = 0; Unlock(); return any; }
 static void SdlUpdate() {
     if (!g_cfg.padExtra || s_sdlFailed) return;
     DWORD now = GetTickCount();
@@ -178,6 +192,11 @@ static void SdlUpdate() {
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_JOYSTICK_ADDED) added = true;
         if (e.type == SDL_EVENT_GAMEPAD_REMOVED) SdlClose(e.gdevice.which);
+        if (e.type == SDL_EVENT_GAMEPAD_SENSOR_UPDATE && e.gsensor.sensor == SDL_SENSOR_GYRO && s_cur >= 0 && s_cur < (int)s_pads.size() && e.gsensor.which == s_pads[s_cur].id) GyroReport(e.gsensor);
+    }
+    for (auto& p : s_pads) if (p.gyro >= 0 && p.gyro != (g_cfg.gyro != 0)) {      // only while it is wanted: it costs the controller's battery
+        if (!SDL_GamepadHasSensor(p.gc, SDL_SENSOR_GYRO)) p.gyro = -1;
+        else { p.gyro = g_cfg.gyro != 0; Log("Controller %s: turning %s", p.name.c_str(), !SDL_SetGamepadSensorEnabled(p.gc, SDL_SENSOR_GYRO, p.gyro != 0) ? "not reported" : p.gyro ? "reported" : "off"); }
     }
     if (added) SdlOpenNew(true);
     SDL_UpdateGamepads();
@@ -342,6 +361,7 @@ static void PadTestFrame() {
                 desc.product_id = kinds[k - 1].pid;
                 desc.name = kinds[k - 1].name;
                 desc.userdata = (void*)kinds[k - 1].name; desc.Rumble = TestRumble;
+                static const SDL_VirtualJoystickSensorDesc sensor = {SDL_SENSOR_GYRO, 250.f}; if (k < 3) { desc.nsensors = 1; desc.sensors = &sensor; }
                 const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
                 Log("Pad test: %s plugged in%s", kinds[k - 1].name, id ? "" : " - failed");
                 if (id && SDL_OpenJoystick(id)) { s_testPads[k] = id; s_testLast = k; }   // kept open: its buttons are set below
@@ -371,6 +391,7 @@ static void PadTestFrame() {
     int rx = run == 2 ? 7000 : 0, ry = 0, lt = fg && (GetAsyncKeyState('7') & 0x8000) ? 255 : 0, rt = run || (fg && (GetAsyncKeyState('8') & 0x8000)) ? 255 : 0;
     XINPUT_GAMEPAD rp = {};
     if (g_sdlTest && RemotePad(rp)) { held = rp.wButtons; lx = rp.sThumbLX; ly = rp.sThumbLY; rx = rp.sThumbRX; ry = rp.sThumbRY; lt = rp.bLeftTrigger; rt = rp.bRightTrigger; }
+    if (g_sdlTest) { const float w[3] = {g_gyroTest[1] * 0.01745329f, g_gyroTest[0] * 0.01745329f, 0}; SDL_SendJoystickVirtualSensorData(j, SDL_SENSOR_GYRO, SDL_GetTicksNS(), w, 3); }
     SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_RIGHTX, (Sint16)rx);
     SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_RIGHTY, (Sint16)(ry < -32767 ? 32767 : -ry));
     for (auto& m : btn) SDL_SetJoystickVirtualButton(j, m.b, (held & m.x) != 0);
@@ -588,6 +609,7 @@ static DWORD WINAPI My_XInputGetState(DWORD idx, XINPUT_STATE* st) {
             g.sThumbRY = y;
         }
     }
+    if (idx == 0) PlayPad(g);
     if (idx < 4) {
         if (memcmp(&s_lastOut[idx].Gamepad, &g, sizeof(g))) { s_lastOut[idx].Gamepad = g; ++s_packet[idx]; }
         st->dwPacketNumber = s_packet[idx];
@@ -644,6 +666,7 @@ static HRESULT WINAPI Hk_GetDeviceState(IDirectInputDevice8A* d, DWORD cb, LPVOI
         else { auto m = (DIMOUSESTATE*)data; RemoteMouse(&m->lX, &m->lY, &m->lZ, m->rgbButtons); }
     }
     if (cb == 256 && SUCCEEDED(hr)) {
+        struct After { uint8_t* k; ~After() { PlayKeys(k); } } after = {(uint8_t*)data};           // whichever way this ends
         const uint8_t* k = (const uint8_t*)data;
         g_escHeld = (k[DIK_ESCAPE] & 0x80) != 0;
         const bool alt = (k[DIK_LMENU] | k[DIK_RMENU]) & 0x80;                  // Alt+Tab, screenshots: not playing
@@ -656,6 +679,7 @@ static HRESULT WINAPI Hk_GetDeviceState(IDirectInputDevice8A* d, DWORD cb, LPVOI
         moved += abs(m->lX) + abs(m->lY);                       // a knock on the desk is not the mouse being used
         if (m->rgbButtons[0] | m->rgbButtons[1] | m->rgbButtons[2] || m->lZ || moved > 24) s_keysUsed = now | 1;
         if (s_padInUse && g_cfg.padAuto) { memset(data, 0, cb); return hr; }
+        { auto w = (DIMOUSESTATE*)data; PlayMouse(&w->lX, &w->lY, &w->lZ, w->rgbButtons, cb == sizeof(DIMOUSESTATE2) ? 8 : 4); }
         // The menus' cursor moves in a 4:3 picture that is stretched over the screen: on wide screens it ran faster to
         // the side than up and down (a third at 16:9). Up and down get the same pace.
         extern bool MenuModeNow(); static float rest = 0; const float aspect = g_renderH > 0 ? (float)g_renderW / g_renderH : 1.f;

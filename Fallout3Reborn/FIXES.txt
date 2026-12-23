@@ -1,4 +1,4 @@
-Fallout 3 GOTY Edition Reborn 1.07: fixes in the game's data
+Fallout 3 GOTY Edition Reborn 1.08: fixes in the game's data
 =============================================================
 
 Mistakes in the quests, conversations, scripts, perks, items and places of

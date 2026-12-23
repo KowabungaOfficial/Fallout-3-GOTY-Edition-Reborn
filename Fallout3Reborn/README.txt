@@ -1,11 +1,11 @@
-Fallout 3 GOTY Edition Reborn 1.07
+Fallout 3 GOTY Edition Reborn 1.08
 ==================================
 
 Modern PC fixes and options for Fallout 3 (GOG, Game of the Year Edition,
 version 1.7.0.3).
 
 All settings are in the game, in its own Settings menu: Graphics, Detail,
-Shadows, Effects, Picture, Camera and Controller are new pages next to
+Shadows, Effects, Picture, Camera, Controller and Extras are new pages next to
 Gameplay, Display, Audio and Controls. They work with a controller, the
 keyboard and the mouse.
 
@@ -92,7 +92,37 @@ Picture
     shadows came off what casts them and spots lay on lit walls. They get the
     32-bit kind now
   - Ambient occlusion (new to this game)
+  - Contact shadows (Shadows page, new to this game): by day, grass, stones,
+    poles and walls throw small shadows on what is right next to them. They
+    are as dark as the hour and the weather make them. Off, Short or Long; 0.06
+    ms of the graphics card's time at 3840x2160
   - Overall Look: one switch between the game's original look and the mod's
+
+Extras (a page of its own; every one can be turned off or changed there)
+  - Sprint: hold Left Alt while you run, or LB on a controller. 40% faster, for
+    action points (6 seconds with 75 of them), or free, or off. Not while you
+    sneak, aim, carry too much or are out of breath. A short press on LB still
+    changes the point of view
+  - Loot List: what is in a container or on a body stands next to the
+    crosshair. Activate takes the marked thing, held it takes everything, the
+    mouse wheel or the d-pad goes through the list, and Reload (R, X on a
+    controller) opens the game's own window (in a fight, weapon in hand, it
+    reloads). Locked things, other people's property, places with a script
+    behind them and pickpocketing open as ever. Off: everything as in the game
+  - Photo Mode (F10): time stands still, the HUD is gone, the camera flies
+    (mouse, W A S D, Space and Ctrl), tilts (Q, E) and zooms (wheel). Enter
+    saves a PNG in Pictures\Fallout 3, T lets time go on, Esc ends it. A
+    controller works too
+  - Last Weapon (X): back to the weapon you held before
+  - Timed Autosave: every 5 to 30 minutes, not in a fight, in the air or half
+    dead (off as it comes)
+  - Third Person View: the camera in the middle or closer behind the right or
+    the left shoulder (Original as it comes)
+  - Hit Marker (off as it comes)
+  - Gyro Aiming (Controller page): turn a DualShock 4, DualSense or Switch
+    controller to aim, only while aiming or always, 0.5 to 6 times as far as
+    you turn it (off as it comes). Tested with a made-up controller, for want
+    of a real one
 
 One switch each
   - Hit Blur: the blur when you are shot or something explodes near you
@@ -133,6 +163,30 @@ Controllers
     that came after the game was loaded
 
 Fixes
+  - The game's calendar lost time at high frame rates. It adds each frame's
+    share to a number that is too coarse for it: at 240 FPS the days passed a
+    third too fast from day 8 on and stood still from day 32, at 120 FPS from
+    day 64, at 60 FPS from day 128, except while you wait, sleep or travel.
+    135 of the game's scripts wait for days to pass. It is exact now, at every
+    rate
+  - The clocks of the world's animations, of fights and of picture effects had
+    the same mistake: hours into a session at 240 FPS they went 6% too slow or
+    up to 88% too fast
+  - With a slow clock (set timescale to 1 in the console) the game stood still
+    for seconds each time hours had passed, and with timescale 0 it ran out of
+    memory: everybody on patrol far away was moved for a whole day, stop by
+    stop
+  - Alt is a key like any other in the game: with a letter it made Windows
+    beep, with the space bar it opened the window's menu and the game stood
+    still
+  - A rare crash while a place loads (once in more than a thousand loads):
+    something in the engine writes to a piece of memory it has already given
+    back, and the next part that asked for memory brought the game down. Who
+    does it is not found yet, but the damage is noticed now, that memory is
+    left alone, and the game goes on
+  - Blood that sprays from a lost limb falls in drops along its way, one a
+    frame. At 240 FPS they all fell within 0.02 seconds, on one spot; it takes
+    0.1 to 0.4 seconds now at every rate, as at 60 FPS
   - The sun shone from the north although it stands in the south. Ground,
     walls and people's shadows agree with it now
   - The shine on the weapon in your hands was worked out for an eye far away

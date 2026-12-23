@@ -19,7 +19,7 @@ static IDirect3DTexture9 *s_world = nullptr, *s_all = nullptr;     // R32F: the 
 static IDirect3DTexture9 *s_ao[2] = {}, *s_aoZ = nullptr;          // half size: occlusion, distance; distances alone, with three smaller ones
 static IDirect3DStateBlock9* s_state = nullptr;
 static IDirect3DVertexShader9* s_vs = nullptr;
-static IDirect3DPixelShader9 *s_psCopy = nullptr, *s_psMerge = nullptr, *s_psAo[3] = {}, *s_psAoZ = nullptr, *s_psBlur = nullptr, *s_psApply = nullptr;
+static IDirect3DPixelShader9 *s_psCopy = nullptr, *s_psMerge = nullptr, *s_psAo[4][2] = {}, *s_psAoZ = nullptr, *s_psBlur = nullptr, *s_psApply = nullptr;
 static IDirect3DDevice9* s_dev = nullptr;
 static bool s_failed = false, s_worldKept = false, s_worldDone = false;
 static float s_jx = 0, s_jy = 0, s_frus[6] = {}, s_fog[4] = {};
@@ -71,6 +71,25 @@ float3 Far(float2 px, float2 o, float lod) {          // the place o half-size p
     float2 q = px + o; float z = tex2Dlod(s1, float4((q + 0.5) / cP.zw, 0, lod)).r;
     return float3(((q * 2.0 + 0.5) * cP.xy * float2(2, -2) + float2(-1, 1)) * cQ.xy * z, z);
 }
+#ifdef SUN
+float4 cL : register(c5);        // towards the sun, as the camera sees it; the sun's light against the light from everywhere
+float4 cM : register(c6);        // how far a shadow reaches: near by, more for each unit away; steps in the noise; 1 / strength
+// What stands between a point and the sun near by: a few steps from the point towards the sun, each compared with the distance
+// the picture has there. A shadow leaves the light from everywhere, so it is as dark as the weather makes it.
+float Sunlit(float2 px, float3 c, float3 n) {
+    float nl = dot(n, cL.xyz); if (nl < 0.03 || cL.w <= 0) return 1;            // turned away: it has no sunlight to lose
+    float len = cM.x + c.z * cM.y, k = frac(52.9829189 * frac(dot(px + 11.0 + cR.z * 2.083, float2(0.06711056, 0.00583715)))), hit = 0;
+    float3 o = c + n * (0.25 + c.z * 0.0016), dir = cL.xyz * len;
+    [loop] for (int i = 0; i < SUN; ++i) {
+        float t = (i + k) / SUN; t = t * (0.35 + 0.65 * t) + 0.004;
+        float3 q = o + dir * t; if (q.z < 4.0) break;
+        float2 e = q.xy / (q.z * cQ.xy); if (abs(e.x) > 1 || abs(e.y) > 1) break;
+        float z = tex2Dlod(s1, float4((floor((e * float2(0.5, -0.5) + 0.5) * cP.zw) + 0.5) / cP.zw, 0, 0)).r, d = q.z - z;
+        if (d > 0.12 + q.z * 0.0022 && d < len * 0.35 + 6.0) { hit = saturate(2.2 - 2.2 * t); break; }
+    }
+    float k0 = cL.w * nl * saturate(nl * 8.0 - 0.24); return pow((1.0 + k0 * (1.0 - hit)) / (1.0 + k0), cM.w);
+}
+#endif
 float Acos(float x) { float a = abs(x); float r = (-0.156583 * a + 1.570796) * sqrt(1.0 - a); return x >= 0 ? r : 3.14159265 - r; }
 float4 main(float2 uv0 : TEXCOORD0) : COLOR {
     float2 px = floor(uv0 * cP.zw);
@@ -81,11 +100,19 @@ float4 main(float2 uv0 : TEXCOORD0) : COLOR {
     float3 t = c - Pos(uv - float2(0, cP.y)), b = Pos(uv + float2(0, cP.y)) - c;
     float3 dx = abs(l.z) < abs(r.z) ? l : r, dy = abs(t.z) < abs(b.z) ? t : b;
     float3 n = normalize(cross(dy, dx)); n = dot(n, c) > 0 ? -n : n;
+#ifdef SUN
+    float sun = Sunlit(px, c, n);
+#else
+    float sun = 1;
+#endif
+#if DIRS == 0
+    return float4(sun, c.z, 0, 0);
+#else
     c *= 0.9985;
     float3 v = -normalize(c);
     float rad = min(cR.y * cR.w / c.z, cS.x);
     float worldRad = rad * c.z / cR.w;
-    if (rad < 2.0) return float4(1, c.z, 0, 0);
+    if (rad < 2.0) return float4(sun, c.z, 0, 0);
     float n1 = frac(52.9829189 * frac(dot(px + cR.z * 5.588238, float2(0.06711056, 0.00583715))));
     float n2 = frac(52.9829189 * frac(dot(px + 37.0 + cR.z * 3.7, float2(0.00583715, 0.06711056))));
     float vis = 0;
@@ -110,7 +137,8 @@ float4 main(float2 uv0 : TEXCOORD0) : COLOR {
         vis += pl * ((cn + 2.0 * a0 * sn - cos(2.0 * a0 - na)) + (cn + 2.0 * a1 * sn - cos(2.0 * a1 - na))) * 0.25;
     }
     vis = saturate(vis / DIRS);
-    return float4(lerp(1.0, vis, saturate(rad * 0.25 - 0.5)), c.z, 0, 0);
+    return float4(lerp(1.0, vis, saturate(rad * 0.25 - 0.5)) * sun, c.z, 0, 0);
+#endif
 }
 )";
 static const char* kBlur = R"(
@@ -291,12 +319,13 @@ static bool SceneMsaaDepth(IDirect3DDevice9* d, bool resolve) {
 }
 static bool Temporal() { return (g_cfg.aaMode == 7 || g_cfg.aaMode == 8) && !MsaaNow(); }
 extern int g_dbgPlain;
-static int AoKind() { return g_cfg.ao <= 1 ? 0 : TaaOn() && !(g_dbgPlain & 2) ? 2 : 1; }
+static bool AoOn() { return g_cfg.ao || g_cfg.contact; }
+static int AoKind() { return !g_cfg.ao ? 3 : g_cfg.ao <= 1 ? 0 : TaaOn() && !(g_dbgPlain & 2) ? 2 : 1; }
 static bool Ready(IDirect3DDevice9* d) {
     if (s_dev != d) {
         s_dev = d; s_failed = false; s_state = nullptr; s_msDepth = MsaaNow() ? s_msDepth : nullptr; s_world = s_all = s_ao[0] = s_ao[1] = s_aoZ = nullptr; s_vs = nullptr;
         s_ray[0] = s_ray[1] = nullptr; s_psRay[0] = s_psRay[1] = s_psRay[2] = nullptr;
-        s_psCopy = s_psMerge = s_psAo[0] = s_psAo[1] = s_psAo[2] = s_psAoZ = s_psBlur = s_psApply = nullptr;
+        memset(s_psAo, 0, sizeof s_psAo); s_psCopy = s_psMerge = s_psAoZ = s_psBlur = s_psApply = nullptr;
     }
     if (s_failed || !s_depth || (int)s_tw < g_bbW || (int)s_th < g_bbH) return false;
     s_dw = (UINT)g_bbW; s_dh = (UINT)g_bbH;
@@ -304,9 +333,9 @@ static bool Ready(IDirect3DDevice9* d) {
     bool ok = true;
     if (!s_vs) { std::vector<uint8_t> c; ok = VertexShaderCode(kVs, c) && SUCCEEDED(d->CreateVertexShader((const DWORD*)c.data(), &s_vs)); }
     ok = ok && PS(d, kCopy, &s_psCopy) && PS(d, kMerge, &s_psMerge);
-    if (ok && g_cfg.ao) {
+    if (ok && AoOn()) {
         const int hi = AoKind();                                  // TAA averages sixteen turns of the noise, so fewer samples a frame give the same picture
-        ok = PS(d, std::string(hi == 2 ? "#define DIRS 2\n#define STEPS 4\n" : hi ? "#define DIRS 3\n#define STEPS 5\n" : "#define DIRS 2\n#define STEPS 3\n") + kAoHead, &s_psAo[hi]) && PS(d, kAoZ, &s_psAoZ) && PS(d, kBlur, &s_psBlur) && PS(d, kApply, &s_psApply) &&
+        ok = PS(d, std::string(g_cfg.contact ? "#define SUN 14\n" : "") + (hi == 3 ? "#define DIRS 0\n#define STEPS 1\n" : hi == 2 ? "#define DIRS 2\n#define STEPS 4\n" : hi ? "#define DIRS 3\n#define STEPS 5\n" : "#define DIRS 2\n#define STEPS 3\n") + kAoHead, &s_psAo[hi][g_cfg.contact != 0]) && PS(d, kAoZ, &s_psAoZ) && PS(d, kBlur, &s_psBlur) && PS(d, kApply, &s_psApply) &&
              Tex(d, (s_dw + 1) / 2, (s_dh + 1) / 2, D3DFMT_G16R16F, &s_ao[0]) && Tex(d, (s_dw + 1) / 2, (s_dh + 1) / 2, D3DFMT_G16R16F, &s_ao[1]);
         if (ok && !s_aoZ && FAILED(d->CreateTexture((s_dw + 1) / 2, (s_dh + 1) / 2, 4, D3DUSAGE_RENDERTARGET, D3DFMT_R32F, D3DPOOL_DEFAULT, &s_aoZ, nullptr))) { s_aoZ = nullptr; ok = false; }
     }
@@ -318,6 +347,29 @@ static bool Ready(IDirect3DDevice9* d) {
     return ok;
 }
 int g_aoShow = 0;                                               // debug: 1 the occlusion alone
+static bool Sun(float* dir) {                                      // the direction of the sun, outdoors by day (the sky's sun object)
+    uint8_t* p = *(uint8_t**)0x107a0d8;                            // TES, its sky, the sky's sun, the sun's place around the camera
+    for (int o : {0x68, 0x28, 0x04}) { if (!p) return false; p = *(uint8_t**)(p + o); }
+    if (!p) return false;
+    const float* w = (const float*)(p + 0x58); float l = 0;
+    for (int k = 0; k < 3; ++k) { dir[k] = w[k]; l += w[k] * w[k]; }
+    if (!(l > 100.f)) return false;
+    l = sqrtf(l); for (int k = 0; k < 3; ++k) dir[k] /= l;
+    return true;
+}
+// For the contact shadows: towards the sun as the camera sees it, and the sun's light against the light from everywhere (the
+// sky's two colours, as the weather and the hour make them). Nothing indoors and at night.
+static float s_sunC[2][4]; float g_sunLight[3] = {};
+static bool SunNow() {
+    float s[3]; uint8_t* sky = *(uint8_t**)0x107a0d8; if (!sky || !(sky = *(uint8_t**)(sky + 0x68)) || *(int*)(sky + 0xf8) != 3 || !Sun(s) || s[2] < 0.03f) return false;
+    const float *a = (const float*)(sky + 0x60), *b = (const float*)(sky + 0x6c); auto lum = [](const float* c) { return 0.3f * c[0] + 0.59f * c[1] + 0.11f * c[2]; };
+    const float k = std::min(6.f, lum(b) / std::max(0.02f, lum(a))) * std::min(1.f, (s[2] - 0.03f) * 9.f); g_sunLight[0] = lum(a); g_sunLight[1] = lum(b); g_sunLight[2] = k; if (!(k > 0.05f)) return false;
+    float c[3]; for (int r = 0; r < 3; ++r) { const int q = r == 2 ? 3 : r; c[r] = g_cam.vp[q * 4] * s[0] + g_cam.vp[q * 4 + 1] * s[1] + g_cam.vp[q * 4 + 2] * s[2]; }
+    c[0] *= (s_frus[1] - s_frus[0]) * 0.5f; c[1] *= (s_frus[2] - s_frus[3]) * 0.5f; const float l = sqrtf(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]); if (!(l > 1e-4f)) return false;
+    const float str = 0.9f * (g_cfg.ao ? g_cfg.aoStrength : 1.f / 0.9f);
+    const float o[2][4] = {{c[0] / l, c[1] / l, c[2] / l, k}, {g_cfg.contact > 1 ? 110.f : 45.f, g_cfg.contact > 1 ? 0.09f : 0.045f, 0, 1.f / std::max(0.05f, str)}};
+    memcpy(s_sunC, o, sizeof o); return true;
+}
 static bool s_aoLate = false; static float s_aoC[5][4];
 static void Occlusion(IDirect3DDevice9* d, Pass2D& p, bool late) {
     const float zn = s_frus[4], zf = s_frus[5], w = (float)s_dw, h = (float)s_dh, hw = (float)((s_dw + 1) / 2), hh = (float)((s_dh + 1) / 2);
@@ -331,14 +383,15 @@ static void Occlusion(IDirect3DDevice9* d, Pass2D& p, bool late) {
     for (int i = 0; i < 3; ++i) if (z[i] && z[i + 1]) d->StretchRect(z[i], nullptr, z[i + 1], nullptr, D3DTEXF_POINT);
     for (auto s : z) if (s) s->Release();
     d->SetSamplerState(1, D3DSAMP_MIPFILTER, D3DTEXF_POINT); d->SetSamplerState(1, D3DSAMP_MAXMIPLEVEL, 0);
-    p.Draw(s_ao[0], s_psAo[AoKind()], s_depth, s_aoZ);
+    if (g_cfg.contact) { if (!SunNow()) memset(s_sunC, 0, sizeof s_sunC); d->SetPixelShaderConstantF(5, s_sunC[0], 2); }
+    p.Draw(s_ao[0], s_psAo[AoKind()][g_cfg.contact != 0], s_depth, s_aoZ);
     d->SetSamplerState(1, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
     GpuProfLabel(d, "ambient occlusion: smoothing");
     float b[4] = {1 / hw, 0, 0, 0}; d->SetPixelShaderConstantF(0, b, 1);
     p.Draw(s_ao[1], s_psBlur, s_ao[0], nullptr);
     b[0] = 0; b[1] = 1 / hh; d->SetPixelShaderConstantF(0, b, 1);
     p.Draw(s_ao[0], s_psBlur, s_ao[1], nullptr);
-    float a[4][4] = {{hw, hh, 1 / hw, 1 / hh}, {0, 0, zn * zf, zf}, {zf - zn, 0.9f * g_cfg.aoStrength, 0, 0}, {s_fog[0], s_fog[1], s_fog[2], 0}};
+    float a[4][4] = {{hw, hh, 1 / hw, 1 / hh}, {0, 0, zn * zf, zf}, {zf - zn, g_cfg.ao ? 0.9f * g_cfg.aoStrength : 1.f, 0, 0}, {s_fog[0], s_fog[1], s_fog[2], 0}};
     // The game's last shader reads the scene anyway: with DXVK the mod's version of it puts the occlusion on (shaders.cpp),
     // which saves a pass over the whole picture.
     if (late) { memcpy(s_aoC, a, sizeof a); const float u[4] = {(float)s_dw / s_tw, (float)s_dh / s_th, TaaOn() ? 1.f : 0.f, 0}; memcpy(s_aoC[4], u, sizeof u); s_aoLate = true; return; }
@@ -347,16 +400,6 @@ static void Occlusion(IDirect3DDevice9* d, Pass2D& p, bool late) {
     if (!g_aoShow) { d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_DESTCOLOR); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ZERO); }
     d->SetRenderState(D3DRS_COLORWRITEENABLE, 7);
     p.Draw(p.rt, s_psApply, s_depth, s_ao[0]);
-}
-static bool Sun(float* dir) {                                      // the direction of the sun, outdoors by day (the sky's sun object)
-    uint8_t* p = *(uint8_t**)0x107a0d8;                            // TES, its sky, the sky's sun, the sun's place around the camera
-    for (int o : {0x68, 0x28, 0x04}) { if (!p) return false; p = *(uint8_t**)(p + o); }
-    if (!p) return false;
-    const float* w = (const float*)(p + 0x58); float l = 0;
-    for (int k = 0; k < 3; ++k) { dir[k] = w[k]; l += w[k] * w[k]; }
-    if (!(l > 100.f)) return false;
-    l = sqrtf(l); for (int k = 0; k < 3; ++k) dir[k] /= l;
-    return true;
 }
 int g_sunLog = 0;
 static void Rays(IDirect3DDevice9* d, Pass2D& p) {
@@ -408,14 +451,14 @@ void SceneAoUnbind(IDirect3DDevice9* d) {
 static void WorldDone(IDirect3DDevice9* d, bool stays) {         // stays: the world's depth is still there when the last shader runs
     if (s_worldDone) return;
     s_worldDone = true;
-    if (MsaaNow() && ((!g_cfg.ao && !g_cfg.sunbeams) || !SceneMsaaDepth(d, false) || !Ready(d) || !SceneMsaaDepth(d, true))) return;
-    if (!Ready(d) || (!Temporal() && !g_cfg.ao && !g_cfg.sunbeams)) return;
+    if (MsaaNow() && ((!AoOn() && !g_cfg.sunbeams) || !SceneMsaaDepth(d, false) || !Ready(d) || !SceneMsaaDepth(d, true))) return;
+    if (!Ready(d) || (!Temporal() && !AoOn() && !g_cfg.sunbeams)) return;
     GpuProfLabel(d, "depth copy");
     Pass2D p(d);
     if (Temporal() && !TaaOn()) { p.Draw(s_world, s_psCopy, s_depth, nullptr); s_worldKept = true; }
     if (g_cfg.sunbeams && g_mainRt) Rays(d, p);
     GpuProfLabel(d, "ambient occlusion");
-    if (g_cfg.ao && g_mainRt) Occlusion(d, p, stays && g_usingDxvk && TaaOn() && !g_aoShow && ShadersLastAo());                 // (with no hands drawn, the scene picture is done with by now)
+    if ((g_cfg.ao || (g_cfg.contact && SunNow())) && g_mainRt) Occlusion(d, p, stays && g_usingDxvk && TaaOn() && !g_aoShow && ShadersLastAo());                 // (with no hands drawn, the scene picture is done with by now)
 }
 static void SceneMotionNow(IDirect3DDevice9* d) {
     if (!MotionWaits() || !Ready(d)) return;

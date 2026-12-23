@@ -32,6 +32,7 @@ void RendererFrame(IDirect3DDevice9* dev) {
     ShadersPresent(dev);
     if (dev->TestCooperativeLevel() != D3D_OK) return;
 
+    PlayPicture(dev);
     if (!MenuDraws() && !g_cfg.dbgRemote) { PostFxAaPresent(dev); return; }                  // nothing of the mod's own to draw
     if (!s_sb && FAILED(dev->CreateStateBlock(D3DSBT_ALL, &s_sb))) s_sb = nullptr;
     if (s_sb) s_sb->Capture();

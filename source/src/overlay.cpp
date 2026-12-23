@@ -33,14 +33,14 @@ static void Box(ImVec2 pos, const char* t, float pad, float a) {
     dl->AddRectFilled(ImVec2(pos.x - pad, pos.y - pad * 0.5f), ImVec2(pos.x + sz.x + pad, pos.y + sz.y + pad * 0.5f), IM_COL32(0, 0, 0, (int)(165 * a)), 4);
     dl->AddText(pos, IM_COL32(255, 255, 255, (int)(240 * a)), t);
 }
-bool MenuDraws() { return s_ready && (g_cfg.showFps || (s_noteTick && GetTickCount() - s_noteTick < 3500)); }
+bool MenuDraws() { return s_ready && (PlayDraws() || g_cfg.showFps || (s_noteTick && GetTickCount() - s_noteTick < 3500)); }
 void MenuDraw(IDirect3DDevice9* dev) {
     if (!s_ready) return;
     LARGE_INTEGER now; QueryPerformanceCounter(&now);
     float dt = (float)(now.QuadPart - s_last.QuadPart) / s_qpf.QuadPart; s_last = now;
     if (dt > 0) { s_ms = s_ms * 0.92f + dt * 1000.f * 0.08f; s_fps = 1000.f / s_ms; }
     bool note = s_noteTick && GetTickCount() - s_noteTick < 3500;
-    if (!g_cfg.showFps && !note) return;
+    if (!g_cfg.showFps && !note && !PlayDraws()) return;
     if ((UINT)g_bbW != s_w || (UINT)g_bbH != s_h) { s_w = g_bbW; s_h = g_bbH; ImGui_ImplDX9_InvalidateDeviceObjects(); LoadFonts(); }
     IDirect3DSurface9* bb = nullptr;
     if (FAILED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb)) || !bb) return;
@@ -48,6 +48,7 @@ void MenuDraw(IDirect3DDevice9* dev) {
     ImGui_ImplDX9_NewFrame();
     ImGuiIO& io = ImGui::GetIO(); io.DisplaySize = ImVec2((float)s_w, (float)s_h); io.DeltaTime = std::max(0.0001f, dt);
     ImGui::NewFrame();
+    if (PlayDraws()) PlayDraw(dev, (float)s_w, (float)s_h);
     if (g_cfg.showFps) { char t[64]; snprintf(t, 64, "%.0f FPS  %.1f ms", s_fps, s_ms); ImVec2 z = ImGui::CalcTextSize(t); Box(ImVec2(s_w - z.x - 18 * s_scale, 12 * s_scale), t, 8 * s_scale, 1.f); }
     if (note) { float a = std::min(1.f, (3500 - (GetTickCount() - s_noteTick)) / 600.f); ImVec2 z = ImGui::CalcTextSize(s_note); Box(ImVec2((s_w - z.x) * 0.5f, s_h - z.y - 30 * s_scale), s_note, 16 * s_scale, a); }
     ImGui::Render();

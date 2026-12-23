@@ -17,7 +17,7 @@
 #include <vector>
 
 #define F3R_NAME    "Fallout 3 GOTY Edition Reborn"
-#define F3R_VERSION "1.07"
+#define F3R_VERSION "1.08"
 
 // ---------------------------------------------------------------- logging
 void Log(const char* fmt, ...);
@@ -68,6 +68,7 @@ struct Settings {
     int   canopy      = 1;     // the trees' shadows on the ground
     int   ao          = 2;     // ambient occlusion: 0 off, 1 medium, 2 high
     float aoStrength  = 1.f;
+    int   contact     = 1;     // the sun's shadows of what is near: 0 off, 1 short, 2 long
     int   selfShadow  = 1;     // people's shadows fall on themselves
     // the game's effects
     int   motionBlur = 1, dof = 1, bloom = 1, sunbeams = 0, heat = 1, radialBlur = 1, drinkBlur = 1, colorGrade = 1, eyeAdapt = 1, fog = 1, fogIndoors = 1, tint = 1, sunGlare = 1, screenBlood = 1;
@@ -83,12 +84,25 @@ struct Settings {
     // controller
     int   padExtra    = 1;     // PlayStation / Switch / generic pads through SDL
     int   padAuto     = 1;     // prompts follow what was used last: the pad or keyboard and mouse
+    int   gyro        = 0;     // turning the controller turns the view: 0 no, 1 while aiming, 2 always
+    float gyroSpeed   = 2.f;   // how many times as far
     int   padStyle    = 0;     // button pictures: 0 the pad in use, 1 Xbox, 2 PlayStation, 3 Nintendo
     float deadzoneL = 0.f, deadzoneR = 0.f, stickCurve = 1.f, camSensX = 1.f, camSensY = 1.f;
     int   invertX = 0, invertY = 0;
     float vibration   = 1.f;
     int   swapAB      = 0;
     int   mapA = 0, mapB = 1, mapX = 2, mapY = 3, mapLB = 4, mapRB = 5, mapLT = 6, mapRT = 7, mapL3 = 8, mapR3 = 9;
+    // gameplay (play.cpp, loot.cpp); keys: DirectInput's numbers, 0x100 and up are the mouse's buttons
+    int   sprint      = 1;     // 0 off, 1 costs action points, 2 costs nothing
+    int   sprintKey   = 0x38;  // left Alt
+    float sprintSpeed = 1.4f;
+    int   padSprint   = 1;     // LB held while running
+    int   photoKey    = 0x44;  // F10
+    int   weaponKey   = 0x2d;  // X: the weapon before this one
+    int   lootList    = 1;     // what is in a container, next to the crosshair
+    int   autosave    = 0;     // every so many minutes, 0 off
+    int   shoulder    = 0;     // the third-person camera: 0 the game's, 1 in the middle, 2 right, 3 left
+    int   hitMarker   = 0;
     // the rest
     int   skipIntro   = 0;     // the title cards at the start
     int   skipLauncher = 1;
@@ -155,6 +169,8 @@ extern int   g_bbW, g_bbH;       // back buffer size
 extern volatile LONG g_padStyle; // buttons of the pad the game reads: 0 Xbox, 1 PlayStation, 2 Nintendo
 struct Cam { float vp[16]; float view[16]; float proj[16]; float pos[3], org[3]; float zn, zf; bool ok; };
 extern Cam g_cam;                // this frame's world camera, without TAA's offset
+void PlayInstall(); void PlayFrame(float dt); bool PlayDraws(); void PlayDraw(IDirect3DDevice9* dev, float w, float h); void PlayPicture(IDirect3DDevice9* dev);     // play.cpp
+void PlayKeys(uint8_t* k); void PlayMouse(LONG* x, LONG* y, LONG* z, BYTE* b, int n); void PlayPad(XINPUT_GAMEPAD& g); void PlayReport(FILE* f);
 bool MenuModeNow();              // a menu is up (the world stands still)
 void NativeMenuInstall();        // the pages in the game's Settings
 void RecordsReport(FILE* f, bool all); void RecordsClose(); void SavePath(const char* name, char* out); void HandsInstall(); void TurnsInstall(); void TurnBegin(); void TurnEnd(); void TurnsReport(FILE* f); void SavesInstall(); void SavesTick(bool end); extern bool g_dbgOldJump;      // backups of saves

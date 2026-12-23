@@ -12,7 +12,7 @@ template <class T> static T& At(uint32_t a) { return *(T*)(uintptr_t)a; }
 struct Option { void* vt; const char* name; void (__cdecl* click)(); uint32_t page; };
 struct UserOption : Option { const char* look; int value, def, kind, count, width; const char** names; void (__cdecl* change)(UserOption*); };
 static_assert(sizeof(UserOption) == 0x30, "the game's entry");
-enum { PG_GRAPHICS = 0x10000, PG_DETAIL = 0x20000, PG_SHADOWS = 0x40000, PG_EFFECTS = 0x80000, PG_PICTURE = 0x100000, PG_CAMERA = 0x200000, PG_PAD = 0x400000 };
+enum { PG_GRAPHICS = 0x10000, PG_DETAIL = 0x20000, PG_SHADOWS = 0x40000, PG_EFFECTS = 0x80000, PG_PICTURE = 0x100000, PG_CAMERA = 0x200000, PG_PAD = 0x400000, PG_PLAY = 0x800000 };
 static uint8_t* Menu() { return At<uint8_t*>(0x10770ac); }
 
 // ------------------------------------------------------------------ what can be set
@@ -74,6 +74,7 @@ static void Build() {
     OnOff("Tree Shadows", PG_SHADOWS, I(canopy), true);
     Add("Ambient Occlusion", PG_SHADOWS, I(ao), false, three, {"Off", "Medium", "High"});
     Steps("Occlusion Strength", PG_SHADOWS, F(aoStrength), 0.25f, 2.f, 0.25f, "%.0f%%", 100);
+    Add("Contact Shadows", PG_SHADOWS, I(contact), false, three, {"Off", "Short", "Long"});
     // Effects
     OnOff("Motion Blur", PG_EFFECTS, I(motionBlur)); OnOff("Depth of Field", PG_EFFECTS, I(dof)); OnOff("Hit Blur", PG_EFFECTS, I(radialBlur)); OnOff("Drink/Rad Blur", PG_EFFECTS, I(drinkBlur)); OnOff("Bloom", PG_EFFECTS, I(bloom));
     { std::vector<float> v; std::vector<const char*> n; for (int i = 0; i <= 10; ++i) { v.push_back(i * 0.1f); n.push_back(i ? Text("%.0f%%", i * 10) : "Off"); }
@@ -95,6 +96,14 @@ static void Build() {
     OnOff("Skip Title Cards", PG_CAMERA, I(skipIntro)); OnOff("Skip Launcher", PG_CAMERA, I(skipLauncher)); OnOff("Save Backups", PG_CAMERA, I(saveBackups));
     OnOff("Mouse Acceleration", PG_CAMERA, I(mouseAccel), true);
     OnOff("Full Radio Volume", 0x20, I(fixAudio));                 // on the game's own Audio page
+    // Gameplay
+    { const std::vector<float> k = {0, 0x38, 0x2a, 0x1d, 0x2e, 0x2d, 0x22, 0x23, 0x30, 0x31, 0x19, 0x25, 0x40, 0x41, 0x42, 0x44, 0x57, 0x103, 0x104};
+      const std::vector<const char*> n = {"Off", "Left Alt", "Left Shift", "Left Ctrl", "C", "X", "G", "H", "B", "N", "P", "K", "F6", "F7", "F8", "F10", "F11", "Mouse 4", "Mouse 5"};
+      Add("Sprint", PG_PLAY, I(sprint), false, three, {"Off", "Uses AP", "Free"}); Add("Sprint Key", PG_PLAY, I(sprintKey), false, k, n);
+      Steps("Sprint Speed", PG_PLAY, F(sprintSpeed), 1.2f, 1.8f, 0.1f, "%.0f%%", 100); OnOff("Controller Sprint", PG_PLAY, I(padSprint));
+      OnOff("Loot List", PG_PLAY, I(lootList)); Add("Photo Mode", PG_PLAY, I(photoKey), false, k, n); Add("Last Weapon", PG_PLAY, I(weaponKey), false, k, n);
+      Add("Timed Autosave", PG_PLAY, I(autosave), false, {0, 5, 10, 15, 20, 30}, {"Off", "5 min", "10 min", "15 min", "20 min", "30 min"});
+      Add("Third Person View", PG_PLAY, I(shoulder), false, {0, 1, 2, 3}, {"Original", "Centered", "Right", "Left"}); OnOff("Hit Marker", PG_PLAY, I(hitMarker)); }
     // Controller
     Add("Button Pictures", PG_PAD, I(padStyle), false, {0, 1, 2, 3}, {"Automatic", "Xbox", "PlayStation", "Nintendo"});
     OnOff("Follow Last Used", PG_PAD, I(padAuto));
@@ -103,6 +112,7 @@ static void Build() {
     Add("Dead Zone Left", PG_PAD, F(deadzoneL), false, {0, 0.05f, 0.08f, 0.1f, 0.15f, 0.2f, 0.25f, 0.3f}, {"Original", "5%", "8%", "10%", "15%", "20%", "25%", "30%"});
     Add("Dead Zone Right", PG_PAD, F(deadzoneR), false, {0, 0.05f, 0.08f, 0.1f, 0.15f, 0.2f, 0.25f, 0.3f}, {"Original", "5%", "8%", "10%", "15%", "20%", "25%", "30%"});
     OnOff("Invert Look X", PG_PAD, I(invertX)); OnOff("Invert Look Y", PG_PAD, I(invertY));
+    Add("Gyro Aiming", PG_PAD, I(gyro), false, three, {"Off", "When Aiming", "Always"}); Steps("Gyro Speed", PG_PAD, F(gyroSpeed), 0.5f, 6.f, 0.5f, "%.1fx", 1);
     Steps("Vibration", PG_PAD, F(vibration), 0.f, 1.5f, 0.1f, "%.0f%%", 100);
     OnOff("Swap A and B", PG_PAD, I(swapAB)); OnOff("PlayStation, Switch", PG_PAD, I(padExtra), true);
 }
@@ -159,7 +169,14 @@ static void ShowPage(int page) {
     Hk_FillPage(m, nullptr, page);
 }
 static void (__fastcall* o_MenuMade)(void*, void*, uint32_t, uint32_t);
-static void __fastcall Hk_MenuMade(void* m, void* e, uint32_t a, uint32_t b) { Trait(Part(1), "_number_of_visible_items", 11.f); o_MenuMade(m, e, a, b); }
+static float TraitOf(void* tile, int id) { return tile ? ((float (__fastcall*)(void*, void*, int))0xbecf40)(tile, nullptr, id) : 0.f; }
+// The last names of the list come down to where "Defaults" and "Back" are, which are longer with a controller's buttons:
+// the list stands a little further to the left.
+static void __fastcall Hk_MenuMade(void* m, void* e, uint32_t a, uint32_t b) {
+    Trait(Part(1), "_number_of_visible_items", 12.f); o_MenuMade(m, e, a, b);
+    static const int x = ((int (__cdecl*)(const char*, int))0xbecd70)("x", -1);
+    const float now = TraitOf(Part(1), x); if (now > 40.f) Trait(Part(1), "x", now - 24.f);
+}
 template <int P> static void __cdecl Open() { ShowPage(P); }
 static bool InGameNow() { uint8_t* m = Menu(); return m && (At<uint32_t>((uint32_t)(uintptr_t)m + 0x1a0) & 1); }
 // ------------------------------------------------------------------ settings that need the game started again
@@ -242,7 +259,7 @@ static void __cdecl Hk_BuildLists() {
     UserOption** u = At<UserOption**>(0xf6b3bc); const int nu = At<int>(0xf6b3c0);
     for (int i = 0; i < nu; ++i) if (u[i]) for (uint32_t k : kOurs) if ((uint32_t)(uintptr_t)u[i]->change == k) u[i]->page = 0;
     static const struct { const char* n; void (__cdecl* f)(); } kPages[] = {{"Graphics", &Open<PG_GRAPHICS>}, {"Detail", &Open<PG_DETAIL>}, {"Shadows", &Open<PG_SHADOWS>}, {"Effects", &Open<PG_EFFECTS>},
-        {"Picture", &Open<PG_PICTURE>}, {"Camera", &Open<PG_CAMERA>}, {"Controller", &Open<PG_PAD>}};
+        {"Picture", &Open<PG_PICTURE>}, {"Camera", &Open<PG_CAMERA>}, {"Controller", &Open<PG_PAD>}, {"Extras", &Open<PG_PLAY>}};
     for (auto& p : kPages) { Option* o = (Option*)Alloc(sizeof(Option)); if (!o) return; *o = {(void*)0xe07ffc, p.n, p.f, 4}; Append(0xf6b3a8, o); }
     for (size_t i = 0; i < s_defs.size(); ++i) {
         const Def& d = s_defs[i];
@@ -258,7 +275,6 @@ static void __cdecl Hk_BuildLists() {
 // change of hands (or a controller plugged in later) the Items page had no "Equip" and "Drop" buttons for the controller:
 // the game's note to its menus about the change reaches a function of the Items page that does nothing. The pages are
 // made again as soon as the Pip-Boy is closed; on an open Items page the buttons are put right at once.
-static float TraitOf(void* tile, int id) { return tile ? ((float (__fastcall*)(void*, void*, int))0xbecf40)(tile, nullptr, id) : 0.f; }
 static void PipBoyPages() {
     static bool again = false;
     uint8_t* inv = At<uint8_t*>(0x1076860); if (!inv || !((void* (__cdecl*)(int))0xbeaf00)(0x3ea)) { again = false; return; }

@@ -94,7 +94,7 @@ static void __fastcall Hk_TimerUpdate(BSTimer* t, void* e, uint32_t ms) {
     t->clamp = dt * 1000.f;
     ((TimerUpdate_t)0x86c280)(t, e, ms);
     { void NativeMenuFrame(); NativeMenuFrame(); }
-    SavesTick(false); InterlockedIncrement(&g_mainTurns);
+    PlayFrame(dt); SavesTick(false); InterlockedIncrement(&g_mainTurns);
     if (g_cfg.dbgRemote) { void RemoteGameTick(); RemoteGameTick(); }
 }
 // The engine's other timers (the game screen's, the menus'). Each slept until 10 ms had gone by, every frame: the game
@@ -385,7 +385,7 @@ static bool __fastcall Hk_TaskPush(TaskQueue* q, void*, const uint32_t* t) {
     if (!q->head) q->tail = &q->head;
     *q->tail = n; q->tail = &n->next;
     const LONG c = InterlockedIncrement(&s_tasks);
-    if (c > s_tasksMost) { s_tasksMost = c; if (c == 20000 || c == 100000) Log("%ld tasks wait for the main thread", c); }
+    if (c > s_tasksMost) { s_tasksMost = c; if (c == 20000 || c == 100000) { extern void LogStackHere(int); Log("%ld tasks wait for the main thread, this one of kind %u from thread %lu", c, t[0], GetCurrentThreadId()); if (c == 20000) LogStackHere(24); } }
     return true;
 }
 static bool __fastcall Hk_TaskPop(TaskQueue* q, void*, uint32_t* t) {
@@ -427,7 +427,7 @@ static void __fastcall Hk_ReflectA(void* w, void*, void* cam) { if (!WaterHidden
 static void __fastcall Hk_ReflectB(void* w, void*, void* cam) { if (!WaterHidden()) ((void (__thiscall*)(void*, void*))0x497d30)(w, cam); }
 bool WaterCopyHidden();
 static void __fastcall Hk_WaterCopy(void* fx, void*, uint32_t what, void* r, void* from, void* to, uint32_t a, uint32_t b) { if (!WaterCopyHidden()) ((void (__thiscall*)(void*, uint32_t, void*, void*, void*, uint32_t, uint32_t))0xb1d860)(fx, what, r, from, to, a, b); }
-void DiagInstall(); void WindowInstall(); void InputInstall(); void SoundInstall(); void AuditInstall(); void BlurInstall(); void FixesInstall(); void FixesFrame(); void FixHandLights(); void RecordsInstall();
+void DiagInstall(); void ClockInstall(); void WindowInstall(); void InputInstall(); void SoundInstall(); void AuditInstall(); void BlurInstall(); void FixesInstall(); void FixesFrame(); void FixHandLights(); void RecordsInstall();
 static DWORD s_early = 0;
 void EngineEarly() { s_early = WriteCall(0x6ee5ba, 0x48fee0, (void*)&Hk_LauncherCheck, "Start-up"); }
 void EngineInstall() {
@@ -446,7 +446,7 @@ void EngineInstall() {
     WriteCall(0x499493, 0x497910, (void*)&Hk_ReflectA, "Water reflections"); WriteCall(0x4994b5, 0x497d30, (void*)&Hk_ReflectB, "Water reflections (simple)"); WriteCall(0xae8e81, 0xb1d860, (void*)&Hk_WaterCopy, "Water: the picture under it");
     GameCodeHook((void*)0x871ca0, (void*)&Hk_SetCamera, (void**)&o_SetCamera, "the renderer's camera");
     if (g_cfg.fixCrashes) {
-        TaskQueueFix(); FileLimit();
+        void PoolInstall(); PoolInstall(); TaskQueueFix(); FileLimit();
         GameCodeHook((void*)0xbedc80, (void*)&Hk_UiMark, (void**)&o_UiMark, "the interface's list");
         GameCodeHook((void*)0xbee1c0, (void*)&Hk_UiTurn, (void**)&o_UiTurn, "the interface's list");
         GameCodeHook((void*)0xbee3a0, (void*)&Hk_UiTree, (void**)&o_UiTree, "the interface's list");
@@ -458,7 +458,7 @@ void EngineInstall() {
     GameCodeHook((void*)0x6ecba0, (void*)&Hk_World, (void**)&o_World, "the world's picture");
     if (g_cfg.fixCrashes) WriteCall(0x6eed57, 0x61aef0, (void*)&Hk_Quit, "Quitting");
     WriteCall(0x6ed87f, 0x6192a0, (void*)&Hk_Interface, "Before the HUD");
-    DiagInstall(); WindowInstall(); InputInstall(); SoundInstall(); BlurInstall(); FixesInstall(); RecordsInstall(); AuditInstall(); NativeMenuInstall(); SavesInstall(); HandsInstall(); TurnsInstall();
+    DiagInstall(); WindowInstall(); InputInstall(); SoundInstall(); BlurInstall(); FixesInstall(); RecordsInstall(); AuditInstall(); NativeMenuInstall(); SavesInstall(); HandsInstall(); PlayInstall(); TurnsInstall(); ClockInstall();
 }
 // A line for the game's console (debug remote), run as the console itself does (0x62C78A), on the game's thread.
 bool ConsoleRun(const char* line) {

@@ -79,6 +79,7 @@ static void LogStack(DWORD* sp, int max) {
     }
 }
 
+void LogStackHere(int max) { LogStack((DWORD*)__builtin_frame_address(0), max); }
 static int WINAPI Hk_MessageBoxA(HWND w, LPCSTR text, LPCSTR cap, UINT t) {
     Log("Game message box (thread %lu): [%s] %s", GetCurrentThreadId(), cap ? cap : "", text ? text : "");
     LogStack((DWORD*)__builtin_frame_address(0), 24);

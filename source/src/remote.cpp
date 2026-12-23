@@ -176,14 +176,19 @@ struct KeyEv { int dik; int dx, dy, btn; DWORD ms; };
 static uint8_t s_keys[256]; static int s_mx = 0, s_my = 0, s_mb = 0, s_mz = 0;
 void RemoteKeys(uint8_t* keys) { for (int i = 0; i < 256; ++i) if (s_keys[i]) keys[i] = 0x80; }
 void RemoteMouse(LONG* x, LONG* y, LONG* z, BYTE* b) { *x += InterlockedExchange((LONG*)&s_mx, 0); *y += InterlockedExchange((LONG*)&s_my, 0); *z += InterlockedExchange((LONG*)&s_mz, 0); if (s_mb & 1) b[0] = 0x80; if (s_mb & 2) b[1] = 0x80; }
-void RemoteKeySet(int dik, bool on) { s_keys[dik & 255] = on; }
+// the same keys one after the other, as the menus and the console read them (0xBE9190: 1 down, 2 up)
+static CRITICAL_SECTION s_evCs; static bool s_evOk = false; static std::deque<std::pair<int, int>> s_ev; static int (__fastcall* o_NextKey)(void*, void*, int*);
+static int __fastcall Hk_NextKey(void* c, void* e, int* key) { EnterCriticalSection(&s_evCs); if (!s_ev.empty()) { const auto v = s_ev.front(); s_ev.pop_front(); LeaveCriticalSection(&s_evCs); *key = v.first; return v.second; } LeaveCriticalSection(&s_evCs); return o_NextKey(c, e, key); }
+static void (__fastcall* o_DropKeys)(void*); static void __fastcall Hk_DropKeys(void* c) { EnterCriticalSection(&s_evCs); s_ev.clear(); LeaveCriticalSection(&s_evCs); o_DropKeys(c); }      // the game forgets what was typed before a menu
+static void KeyEvent(int dik, bool down) { if (!s_evOk) return; EnterCriticalSection(&s_evCs); s_ev.push_back({dik, down ? 1 : 2}); LeaveCriticalSection(&s_evCs); }
+void RemoteKeySet(int dik, bool on) { dik &= 255; if ((s_keys[dik] != 0) != on) KeyEvent(dik, on); s_keys[dik] = on; }
 void RemoteMouseAdd(int x, int y, int z) { s_mx += x; s_my += y; s_mz += z; }
 void RemoteButton(int b) { s_mb = b; }
 void ProbeCommand(FILE* f, const std::string& c, std::istringstream& is); void Fuzz(FILE* f, int sec, uint32_t seed, const std::string& kind);
 static int Dik(const std::string& k) {
     static const struct { const char* n; int d; } t[] = {{"esc", 1}, {"1", 2}, {"2", 3}, {"3", 4}, {"4", 5}, {"5", 6}, {"6", 7}, {"7", 8}, {"8", 9}, {"9", 10}, {"0", 11}, {"tab", 15}, {"q", 16}, {"w", 17}, {"e", 18}, {"r", 19}, {"t", 20},
         {"y", 21}, {"u", 22}, {"i", 23}, {"o", 24}, {"p", 25}, {"enter", 28}, {"ctrl", 29}, {"a", 30}, {"s", 31}, {"d", 32}, {"f", 33}, {"g", 34}, {"h", 35}, {"j", 36}, {"k", 37}, {"l", 38}, {"tilde", 41}, {"shift", 42}, {"z", 44}, {"x", 45},
-        {"c", 46}, {"v", 47}, {"b", 48}, {"n", 49}, {"m", 50}, {"space", 57}, {"f1", 59}, {"f2", 60}, {"f3", 61}, {"x", 45}, {"f5", 63}, {"f9", 67}, {"up", 200}, {"left", 203}, {"right", 205}, {"down", 208}, {"back", 14}};
+        {"c", 46}, {"v", 47}, {"b", 48}, {"n", 49}, {"m", 50}, {"space", 57}, {"f1", 59}, {"f2", 60}, {"f3", 61}, {"x", 45}, {"f5", 63}, {"f9", 67}, {"up", 200}, {"left", 203}, {"right", 205}, {"down", 208}, {"back", 14}, {"alt", 56}, {"f10", 68}};
     for (auto& e : t) if (k == e.n) return e.d;
     return 0;
 }
@@ -315,17 +320,18 @@ static void Run(FILE* f, const std::string& line) {
     else if (c == "dumpcfg") { void AuditSettings(FILE*); AuditSettings(f); }
     else if (c == "poke") { std::string a; float v = 0; is >> a >> v; const uint32_t p = strtoul(a.c_str(), nullptr, 16); if (p > 0x400000 && p < 0x1180000) { DWORD o; VirtualProtect((void*)(uintptr_t)p, 4, PAGE_READWRITE, &o); *(float*)(uintptr_t)p = v; } }
     else if (c == "motionoff") { extern int g_motionOff; is >> g_motionOff; }
-    else if (c == "face") {     // look at the nearest person or creature of this cell
+    else if (c == "face") {     // look at the nearest person or creature of this cell; face low: one that lies on the ground; face reach: go up to it
+        std::string how; is >> how; const bool low = how == "low";
         const uint8_t* p = *(uint8_t**)0x107a104; const uint8_t* cell = p ? *(uint8_t* const*)(p + 0x3c) : nullptr; if (!cell) return;
-        const float* at = (const float*)(p + 0x2c); float best = 1e9f, bz = 0, bx = 0; int n = 0;
+        const float* at = (const float*)(p + 0x2c); float best = 1e9f, bz = 0, bx = 0, gx = 0, gy = 0; int n = 0;
         struct Node { const uint8_t* ref; const Node* next; }; uint32_t v[2];
         for (const Node* o = (const Node*)(cell + 0xac); o && n < 20000 && ReadMem((uint32_t)(uintptr_t)o, v, 8); o = o->next, ++n) {
             const uint8_t* r = o->ref; uint32_t base = 0, t = 0; float q[3]; if (!r || r == p || !ReadMem((uint32_t)(uintptr_t)r + 0x1c, &base, 4) || !base || !ReadMem(base + 4, &t, 1) || (t != 0x2a && t != 0x2b) || !ReadMem((uint32_t)(uintptr_t)r + 0x2c, q, 12)) continue;
             const float dx = q[0] - at[0], dy = q[1] - at[1], d = sqrtf(dx * dx + dy * dy);
-            if (d < best) { best = d; bz = atan2f(dx, dy) * 57.29578f; bx = atan2f(at[2] + 110.f - q[2] - 90.f, d) * 57.29578f; }
+            if (d < best) { best = d; const float k = d > 1.f ? 70.f / d : 0.f; gx = q[0] - dx * k; gy = q[1] - dy * k; bz = atan2f(dx, dy) * 57.29578f; bx = atan2f(at[2] + 110.f - q[2] - (low ? 6.f : 90.f), d) * 57.29578f; }
         }
         fprintf(f, "%d objects, nearest at %.0f, angle %.1f\n", n, best, bz); if (best > 1e8f) return;
-        char b[80]; EnterCriticalSection(&s_cs); snprintf(b, 80, "player.setangle z %.1f", bz < 0 ? bz + 360 : bz); s_console.push_back(b); snprintf(b, 80, "player.setangle x %.1f", bx); s_console.push_back(b); LeaveCriticalSection(&s_cs); Sleep(300);
+        char b[80]; EnterCriticalSection(&s_cs); if (how == "reach") { snprintf(b, 80, "player.setpos x %.1f", gx); s_console.push_back(b); snprintf(b, 80, "player.setpos y %.1f", gy); s_console.push_back(b); } snprintf(b, 80, "player.setangle z %.1f", bz < 0 ? bz + 360 : bz); s_console.push_back(b); snprintf(b, 80, "player.setangle x %.1f", bx); s_console.push_back(b); LeaveCriticalSection(&s_cs); Sleep(300);
     }
     else if (c == "mark" || c == "follow") {     // mark: the person or creature nearest to the player; follow <ms>: where it goes, every second
         static uint32_t ref, id; const uint8_t* p = *(uint8_t**)0x107a104; const float* at = (const float*)(p + 0x2c);
@@ -350,7 +356,7 @@ static void Run(FILE* f, const std::string& line) {
     else if (c == "env") { std::string k, v; is >> k >> v; SetEnvironmentVariableA(k.c_str(), v.empty() ? nullptr : v.c_str()); }
     else if (c == "saverestart") { void SaveAndRestart(); SaveAndRestart(); }
     else if (c == "still") { extern int g_stillLog; is >> g_stillLog; Sleep(300); }
-    else if (c == "press") { std::string k; int on = 1; is >> k >> on; if (int x = Dik(k)) s_keys[x] = on; }
+    else if (c == "press") { std::string k; int on = 1; is >> k >> on; if (int x = Dik(k)) RemoteKeySet(x, on != 0); }
     else if (c == "step") { extern volatile float g_dbgStep; float v = 0; is >> v; g_dbgStep = v > 0 ? 1.f / v : 0.f; }
     else if (c == "rec") {      // rec <name> <x y w h> <frames> <pictures for the true one> <frames a second of the game's time>
         std::string n; float fps = 120; TaaRec r = {}; is >> n >> r.x >> r.y >> r.w >> r.h >> r.frames >> r.refs >> fps; r.step = 1.f / fps;
@@ -379,6 +385,24 @@ static void Run(FILE* f, const std::string& line) {
             const uint32_t id = *(const uint32_t*)(base + 0xc); if (want && (id & 0xffffff) != want && id != want) continue; const float* p = (const float*)(r + 0x2c);
             fprintf(f, "  %08X base %08X at %.0f %.0f %.0f size %.4f life %d\n", *(const uint32_t*)(r + 0xc), id, p[0], p[1], p[2], (double)((long double (__thiscall*)(const void*))0x4e6d80)(r), *(const int*)(r + 0xfc)); }
     }
+    else if (c == "each") {      // each <console command>: for everyone who is near
+        std::string r; std::getline(is, r); uint8_t* const* a = *(uint8_t* const* const*)0x107c0a8; const uint32_t n = *(uint32_t*)0x107c0c4; int k = 0;
+        for (uint32_t i = 0; a && i < n && i < 500; ++i) { const uint8_t* q = a[i]; uint32_t vt; if (!q || q == *(uint8_t**)0x107a104 || !ReadMem((uint32_t)(uintptr_t)q, &vt, 4) || *(const int*)(q + 0xfc) == 2) continue; char b[200]; snprintf(b, sizeof b, "%x.%s", *(const uint32_t*)(q + 0xc), r.c_str() + (r[0] == ' ')); EnterCriticalSection(&s_cs); s_console.push_back(b); LeaveCriticalSection(&s_cs); ++k; }
+        fprintf(f, "%d\n", k);
+    }
+    else if (c == "blocks") {    // blocks <seconds>: how long people keep their guard up
+        int sec = 10; is >> sec; std::map<const uint8_t*, DWORD> up; int n = 0, frames = 0; double all = 0, most = 0; const DWORD t0 = timeGetTime(); timeBeginPeriod(1); InterlockedExchange(&g_remoteFrames, 0);
+        while (timeGetTime() - t0 < (DWORD)sec * 1000) {
+            uint8_t* const* a = *(uint8_t* const* const*)0x107c0a8; const uint32_t c2 = *(uint32_t*)0x107c0c4;
+            for (uint32_t i = 0; a && i < c2 && i < 500; ++i) { const uint8_t* q = a[i]; uint32_t vt; if (!q || q == *(uint8_t**)0x107a104 || !ReadMem((uint32_t)(uintptr_t)q, &vt, 4)) continue;
+                const bool on = ((char (__thiscall*)(const void*))0x6fcb00)(q) != 0; auto it = up.find(q); if (on && it == up.end()) up[q] = timeGetTime(); else if (!on && it != up.end()) { const double d = (timeGetTime() - it->second) / 1000.0; all += d; most = std::max(most, d); ++n; up.erase(it); } }
+            Sleep(1);
+        }
+        frames = g_remoteFrames; fprintf(f, "%.0f fps: %d times the guard up, %.3f s on average, %.2f s at most\n", frames / (double)sec, n, n ? all / n : 0, most);
+    }
+    else if (c == "gyro") { extern float g_gyroTest[2]; is >> g_gyroTest[0] >> g_gyroTest[1]; }      // degrees a second to the left, up (sdlpad 1 or 2)
+    else if (c == "angle") { const float* r = (const float*)(*(uint8_t**)0x107a104 + 0x20); fprintf(f, "angle: %.1f to the right, %.1f down\n", r[2] * 57.29578f, r[0] * 57.29578f); }
+    else if (c == "clocks") { int sec = 10; is >> sec; void ClockReport(FILE*, int); ClockReport(f, sec); }
     else if (c == "oldjump") { int on = 1; is >> on; g_dbgOldJump = on != 0; }
     else if (c == "freeze") { int on = 1; is >> on; g_dbgFreeze = on != 0; }
     else if (c == "stack") DumpStacks(f, 0, 400);
@@ -417,7 +441,7 @@ static void Run(FILE* f, const std::string& line) {
     else if (c == "sdlpad") { is >> g_sdlTest; Sleep(300); fprintf(f, "%s", InputDescribePads().c_str()); }
     else if (c == "pad") { std::string k; int ms = 100; is >> k >> ms; PadCommand(k, ms); }
     else if (c == "hold") { std::string k; int ms = 100; is >> k >> ms; PadCommand(k, ms, false); }
-    else if (c == "key") { std::string k; int ms = 80; is >> k >> ms; std::vector<int> d; std::istringstream ks(k); std::string t; while (std::getline(ks, t, '+')) if (int x = Dik(t)) d.push_back(x); for (int x : d) s_keys[x] = 1; Sleep(ms); for (int x : d) s_keys[x] = 0; Sleep(60); }
+    else if (c == "key") { std::string k; int ms = 80; is >> k >> ms; std::vector<int> d; std::istringstream ks(k); std::string t; while (std::getline(ks, t, '+')) if (int x = Dik(t)) d.push_back(x); for (int x : d) RemoteKeySet(x, true); Sleep(ms); for (int x : d) RemoteKeySet(x, false); Sleep(60); }
     else if (c == "mouse") { int x = 0, y = 0; is >> x >> y; s_mx += x; s_my += y; Sleep(60); }      // in the mouse's own steps
     else if (c == "button") { int b = 0; is >> b; s_mb = b; }       // a mouse button held until "button 0"
     else if (c == "shadowdbg") { extern int g_shadowDbg; is >> g_shadowDbg; }
@@ -426,7 +450,7 @@ static void Run(FILE* f, const std::string& line) {
     else if (c == "click") { int b = 1; is >> b; s_mb = b; Sleep(90); s_mb = 0; Sleep(60); }
     else if (c == "wheel") { int z = -120; is >> z; s_mz += z; Sleep(60); }
     else if (c == "con") { std::string r; std::getline(is, r); while (!r.empty() && r[0] == ' ') r.erase(0, 1); EnterCriticalSection(&s_cs); s_console.push_back(r); LeaveCriticalSection(&s_cs); Sleep(120); }
-    else if (c == "sun") { extern int g_sunLog; g_sunLog = 1; }
+    else if (c == "sun") { extern int g_sunLog; g_sunLog = 1; extern float g_sunLight[3]; fprintf(f, "light from everywhere %.3f, sun %.3f, ratio used %.2f\n", g_sunLight[0], g_sunLight[1], g_sunLight[2]); }
     else if (c == "turn") { float z = 0, x = 0; is >> z >> x; s_turnZ = z; s_turnX = x; }
     else if (c == "cams") { CamLogNow(); Sleep(200); }
     else if (c == "jump" || c == "walk") {   // how high and long the player jumps, how fast he walks: the same at every frame rate
@@ -492,8 +516,11 @@ static void Run(FILE* f, const std::string& line) {
         BITMAPFILEHEADER fh = {0x4d42, (DWORD)(54 + o.size()), 0, 0, 54}; BITMAPINFOHEADER ih = {40, w * cols, h * rows, 1, 24, 0, (DWORD)o.size(), 0, 0, 0, 0};
         if (FILE* q = _wfopen((g_modDir + L"sheet_" + std::wstring(n.begin(), n.end()) + std::to_wstring(a) + L".bmp").c_str(), L"wb")) { fwrite(&fh, 1, 14, q); fwrite(&ih, 1, 40, q); fwrite(o.data(), 1, o.size(), q); fclose(q); fprintf(f, "%d pictures\n", b - a + 1); }
     }
-    else if (c == "count" || c == "counts" || c == "notes") ProbeCommand(f, c, is);
+    else if (c == "count" || c == "counts" || c == "notes" || c == "uaf") ProbeCommand(f, c, is);
+    else if (c == "play") PlayReport(f);
+    else if (c == "fonts") { extern bool g_fontShow; int on = 1; is >> on; g_fontShow = on != 0; void FontReport(FILE*); if (on) FontReport(f); }
     else if (c == "fuzz") { int n = 30; uint32_t seed = 1; std::string k = "pip"; is >> n >> seed >> k; Fuzz(f, n, seed, k); }
+    else if (c == "poolbreak") { void PoolBreak(FILE*, uint32_t, uint32_t); uint32_t size = 0x1c, link = 0; is >> std::hex >> size >> link >> std::dec; PoolBreak(f, size, link); }      // poolbreak <size> <link>, hexadecimal
     else if (c == "turns") TurnsReport(f);      // how often the loading picture and the main thread met
     else if (c == "threads") { int ms = 3000; is >> ms; Threads(f, ms); }
     else if (c == "samp") { int ms = 3000; DWORD id = 0; std::string n = "samp.bin"; is >> ms >> id >> n; Samples(f, ms, id, n); }
@@ -561,7 +588,7 @@ static DWORD WINAPI Thread(LPVOID) {
         fprintf(f, "done\n"); fclose(f);
     }
 }
-void RemoteStart() { if (!g_cfg.dbgRemote && !g_freshRun) return; MoveFileExW((g_modDir + L"next.txt").c_str(), (g_modDir + L"cmd.txt").c_str(), MOVEFILE_REPLACE_EXISTING); InitializeCriticalSection(&s_cs); s_csOk = true; CreateThread(nullptr, 0, Thread, nullptr, 0, nullptr); CreateThread(nullptr, 0, Watch, nullptr, 0, nullptr); }
+void RemoteStart() { if (!g_cfg.dbgRemote && !g_freshRun) return; MoveFileExW((g_modDir + L"next.txt").c_str(), (g_modDir + L"cmd.txt").c_str(), MOVEFILE_REPLACE_EXISTING); InitializeCriticalSection(&s_cs); s_csOk = true; InitializeCriticalSection(&s_evCs); s_evOk = GameCodeHook((void*)0xbe9190, (void*)&Hk_NextKey, (void**)&o_NextKey, "the test's keys") && GameCodeHook((void*)0xbe8140, (void*)&Hk_DropKeys, (void**)&o_DropKeys, "the test's keys, forgotten"); CreateThread(nullptr, 0, Thread, nullptr, 0, nullptr); CreateThread(nullptr, 0, Watch, nullptr, 0, nullptr); }
 // Present: the picture to a BMP.
 // While it is tested, the game goes on when another window is clicked: it is not told.
 static WNDPROC s_wndProc = nullptr;
