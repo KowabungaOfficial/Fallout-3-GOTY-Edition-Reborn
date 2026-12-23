@@ -7,7 +7,10 @@
 #include "common.h"
 #include <algorithm>
 #include <vector>
+#include <psapi.h>
+#include <mmsystem.h>
 
+void PerfBoot();
 volatile LONG g_perfOn = 0;
 static LARGE_INTEGER s_f;
 static volatile LONG64 s_t[PF_N], s_b[PF_N];
@@ -34,6 +37,7 @@ void PerfInit() {
     QueryPerformanceFrequency(&s_f);
     g_perfOn = 1;
     Log("Perf probe on: hitches and 5-second summaries in this log");
+    PerfBoot();
 }
 
 // At each Present (before the mod's own frame work), on the render thread.
@@ -114,4 +118,47 @@ void PerfHookDevice(IDirect3DDevice9* dev) {
         ib->Release();
     }
     Log("Perf probe: buffer hooks %s", o_VBLock && o_IBLock ? "in place" : "missing");
+}
+
+// dbgPerf=2: where the start of the game spends its time. Every millisecond the main thread is stopped for a moment and the
+// functions it is in are noted; boot.txt then has a line for each (time, place, callers in the game's code).
+struct BootRec { float t; DWORD eip, ret[14]; };
+static HANDLE s_bootThread; static DWORD s_bootTop; static float s_bootMs = 12000.f;
+static bool AfterCall(DWORD v) {
+    if (v < 0x401010 || v >= 0xD9A000) return false;
+    const uint8_t* p = (const uint8_t*)v;
+    return p[-5] == 0xE8 || (p[-2] == 0xFF && (p[-1] & 0x38) == 0x10) || (p[-3] == 0xFF && (p[-2] & 0x38) == 0x10) || (p[-6] == 0xFF && (p[-5] & 0x38) == 0x10);
+}
+static DWORD WINAPI BootSampler(void*) {
+    const int kMax = 14000; auto* rec = (BootRec*)VirtualAlloc(nullptr, kMax * sizeof(BootRec), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); if (!rec) return 0;
+    memset(rec, 0, kMax * sizeof(BootRec));
+    timeBeginPeriod(1); const int64_t t0 = PerfNow(); int n = 0;
+    while (n < kMax) {
+        const float t = (float)((PerfNow() - t0) * 1000.0 / s_f.QuadPart); if (t > s_bootMs) break;
+        BootRec& r = rec[n]; CONTEXT c = {}; c.ContextFlags = CONTEXT_CONTROL;
+        if (SuspendThread(s_bootThread) != (DWORD)-1) {
+            if (GetThreadContext(s_bootThread, &c)) {
+                r.t = t; r.eip = c.Eip; int k = 0;
+                for (DWORD* p = (DWORD*)c.Esp; (DWORD)p + 4 <= s_bootTop && p < (DWORD*)c.Esp + 6000 && k < 14; ++p) if (AfterCall(*p)) r.ret[k++] = *p;
+                ++n;
+            }
+            ResumeThread(s_bootThread);
+        }
+        Sleep(1);
+    }
+    timeEndPeriod(1);
+    FILE* f = _wfopen((g_modDir + L"\\boot.txt").c_str(), L"w"); if (!f) return 0;
+    HMODULE m[400]; DWORD need = 0; EnumProcessModules(GetCurrentProcess(), m, sizeof(m), &need); const int nm = std::min<int>(400, need / sizeof(HMODULE));
+    for (int i = 0; i < n; ++i) {
+        const BootRec& r = rec[i]; char name[MAX_PATH] = "?"; DWORD off = r.eip;
+        for (int j = 0; j < nm; ++j) { MODULEINFO mi; if (GetModuleInformation(GetCurrentProcess(), m[j], &mi, sizeof(mi)) && r.eip >= (DWORD)mi.lpBaseOfDll && r.eip < (DWORD)mi.lpBaseOfDll + mi.SizeOfImage) { GetModuleBaseNameA(GetCurrentProcess(), m[j], name, MAX_PATH); if ((DWORD)mi.lpBaseOfDll != 0x400000) off -= (DWORD)mi.lpBaseOfDll; break; } }
+        fprintf(f, "%.1f %s+%lx", r.t, name, off); for (DWORD v : r.ret) if (v) fprintf(f, " %lx", v); fputc('\n', f);
+    }
+    fclose(f); Log("Boot samples: %d", n); return 0;
+}
+void PerfSample(int ms) { QueryPerformanceFrequency(&s_f); s_bootMs = (float)ms; if (s_bootThread) CloseHandle(CreateThread(nullptr, 0, BootSampler, nullptr, 0, nullptr)); }
+void PerfBoot() {
+    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &s_bootThread, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    s_bootTop = (DWORD)((NT_TIB*)NtCurrentTeb())->StackBase;
+    if (g_cfg.dbgPerf > 1) CloseHandle(CreateThread(nullptr, 0, BootSampler, nullptr, 0, nullptr));
 }

@@ -87,12 +87,21 @@ static bool MhReady() {
     return state > 0;
 }
 
+// MinHook looks at every thread of the whole system each time a hook goes in (about 10 ms): at the start they go in together.
+static bool s_together = false;
+static MH_STATUS PutIn(void* target) { return s_together ? MH_QueueEnableHook(target) : MH_EnableHook(target); }
+void HooksTogether(bool on) {
+    if (on == s_together) return;
+    s_together = on; if (on) return;
+    const MH_STATUS st = MH_ApplyQueued(); if (st != MH_OK && st != MH_ERROR_NOT_INITIALIZED) Log("The hooks could not go in (%s)", MH_StatusToString(st));
+}
+
 bool CodeHook(void* target, void* detour, void** orig, const char* what) {
     if (!target || !MhReady()) return false;
     if (InGameImage(target)) { Log("Refusing to hook %s inside Fallout3.exe", what); return false; }
     MH_STATUS st = MH_CreateHook(target, detour, orig);
     if (st == MH_ERROR_ALREADY_CREATED) return true;
-    if (st == MH_OK) st = MH_EnableHook(target);
+    if (st == MH_OK) st = PutIn(target);
     if (st != MH_OK) { Log("Could not hook %s (%s)", what, MH_StatusToString(st)); return false; }
     return true;
 }
@@ -101,7 +110,7 @@ bool CodeHook(void* target, void* detour, void** orig, const char* what) {
 bool GameCodeHook(void* target, void* detour, void** orig, const char* what) {
     if (!target || !InGameImage(target) || !MhReady()) return false;
     MH_STATUS st = MH_CreateHook(target, detour, orig);
-    if (st == MH_OK) st = MH_EnableHook(target);
+    if (st == MH_OK) st = PutIn(target);
     if (st != MH_OK) { Log("Could not hook %s (%s)", what, MH_StatusToString(st)); return false; }
     return true;
 }

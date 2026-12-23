@@ -77,7 +77,16 @@ void RestartGame() {
 
 // Once per frame: a game that was in front when it restarted itself comes to the front again (Windows gives the focus to
 // another program while the old window closes).
+// The Windows cursor is hidden while the game has the front, but it moves on: a click landed on another screen's window and
+// the game went to the background. It stays on the game's screen.
+static void KeepCursor() {
+    static bool kept = false; static int calls = 0; if (++calls & 7) return;
+    const bool front = s_main && RunDisplayMode() != DM_WINDOWED && GetForegroundWindow() == s_main;
+    if (front) { RECT r, c; if (GetWindowRect(s_main, &r) && GetClipCursor(&c) && !EqualRect(&r, &c)) ClipCursor(&r); kept = true; }
+    else if (kept) { kept = false; ClipCursor(nullptr); }
+}
 void WindowFrame() {
+    if (g_cfg.fixCrashes) KeepCursor();
     static int left = -1; static DWORD next = 0;
     if (left < 0) { wchar_t v[4]; left = GetEnvironmentVariableW(L"F3R_FRONT", v, 4) ? 12 : 0; SetEnvironmentVariableW(L"F3R_FRONT", nullptr); }
     if (!left || !s_main || (int)(GetTickCount() - next) < 0) return;

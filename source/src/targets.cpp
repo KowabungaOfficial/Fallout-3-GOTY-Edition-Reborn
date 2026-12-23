@@ -47,8 +47,7 @@ static HRESULT WINAPI Hk_CreateDS(IDirect3DDevice9* d, UINT w, UINT h, D3DFORMAT
         if (SUCCEEDED(hr) && t && SUCCEEDED(t->GetSurfaceLevel(0, s)) && *s) {
             void* p; if ((p = VtableHook(*s, 12, (void*)&Hk_GetDesc))) o_GetDesc = (GetDesc_t)p;
             t->Release();                                       // the surface keeps it
-            SceneDepthMade(t, w, h);
-            Log("Scene depth %ux%u: readable", w, h);
+            if (!MsaaNow()) { SceneDepthMade(t, w, h); Log("Scene depth %ux%u: readable", w, h); }      // (with MSAA the scene has another, see SceneMsaaDepth)
             return D3D_OK;
         }
         if (t) t->Release();

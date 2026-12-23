@@ -197,12 +197,13 @@ void RemoteGameTick() {
     if (!l.empty()) Log("Console: %s -> %d", l.c_str(), ConsoleRun(l.c_str()));
 }
 static void Shot(FILE* f, int kind) { InterlockedExchange(&g_shotWanted, kind); for (int i = 0; i < 100 && g_shotWanted; ++i) Sleep(50); fprintf(f, g_shotWanted ? "no frame\n" : "saved\n"); }
+static void Note(const char* t) { if (FILE* n = _wfopen((g_modDir + L"times.txt").c_str(), L"a")) { fprintf(n, "%s\n", t); fclose(n); } }      // (goes on over restarts)
 void CamLogNow(); void DrawListNow(); bool BsaExtract(FILE* f, const std::string& bsa, const std::string& pat);
 static void Run(FILE* f, const std::string& line) {
     std::istringstream is(line); std::string c; is >> c;
     if (c.empty()) return;
     fprintf(f, "> %s\n", line.c_str());
-    if (c == "quit") { fclose(f); Log("Debug remote: quit"); std::string a; is >> a; if (a == "clean") { DeleteFileW((g_modDir + L"out.txt").c_str()); DeleteFileW((g_modDir + L"Fallout3Reborn.ini").c_str()); } TerminateProcess(GetCurrentProcess(), 0); }
+    if (c == "quit") { fclose(f); Log("Debug remote: quit"); std::string a; is >> a; if (a == "clean") { DeleteFileW((g_modDir + L"out.txt").c_str()); DeleteFileW((g_modDir + L"test.ini").c_str()); } TerminateProcess(GetCurrentProcess(), 0); }
     else if (c == "update") {   // a new build from Fallout3Reborn\new.dll, then the game starts again
         std::wstring nw = g_modDir + L"new.dll", cur = g_gameDir + L"d3d9.dll", old = g_modDir + L"old.dll";
         DeleteFileW(old.c_str());
@@ -212,6 +213,41 @@ static void Run(FILE* f, const std::string& line) {
         if (ok) { fflush(f); RestartGame(); }
     }
     else if (c == "restart") RestartGame();
+    else if (c == "motionoff") { extern int g_motionOff; is >> g_motionOff; }
+    else if (c == "face") {     // look at the nearest person or creature of this cell
+        const uint8_t* p = *(uint8_t**)0x107a104; const uint8_t* cell = p ? *(uint8_t* const*)(p + 0x3c) : nullptr; if (!cell) return;
+        const float* at = (const float*)(p + 0x2c); float best = 1e9f, bz = 0, bx = 0; int n = 0;
+        struct Node { const uint8_t* ref; const Node* next; }; uint32_t v[2];
+        for (const Node* o = (const Node*)(cell + 0xac); o && n < 20000 && ReadMem((uint32_t)(uintptr_t)o, v, 8); o = o->next, ++n) {
+            const uint8_t* r = o->ref; uint32_t base = 0, t = 0; float q[3]; if (!r || r == p || !ReadMem((uint32_t)(uintptr_t)r + 0x1c, &base, 4) || !base || !ReadMem(base + 4, &t, 1) || (t != 0x2a && t != 0x2b) || !ReadMem((uint32_t)(uintptr_t)r + 0x2c, q, 12)) continue;
+            const float dx = q[0] - at[0], dy = q[1] - at[1], d = sqrtf(dx * dx + dy * dy);
+            if (d < best) { best = d; bz = atan2f(dx, dy) * 57.29578f; bx = atan2f(at[2] + 110.f - q[2] - 90.f, d) * 57.29578f; }
+        }
+        fprintf(f, "%d objects, nearest at %.0f, angle %.1f\n", n, best, bz); if (best > 1e8f) return;
+        char b[80]; EnterCriticalSection(&s_cs); snprintf(b, 80, "player.setangle z %.1f", bz < 0 ? bz + 360 : bz); s_console.push_back(b); snprintf(b, 80, "player.setangle x %.1f", bx); s_console.push_back(b); LeaveCriticalSection(&s_cs); Sleep(300);
+    }
+    else if (c == "voices") { int SoundVoices(); fprintf(f, "voices opened: %d\n", SoundVoices()); }
+    else if (c == "sample") { int ms = 2000; is >> ms; void PerfSample(int); PerfSample(ms); }
+    else if (c == "note") { std::string r; std::getline(is, r); Note(r.c_str()); }
+    else if (c == "env") { std::string k, v; is >> k >> v; SetEnvironmentVariableA(k.c_str(), v.empty() ? nullptr : v.c_str()); }
+    else if (c == "saverestart") { void SaveAndRestart(); SaveAndRestart(); }
+    else if (c == "still") { extern int g_stillLog; is >> g_stillLog; Sleep(300); }
+    else if (c == "press") { std::string k; int on = 1; is >> k >> on; if (int x = Dik(k)) s_keys[x] = on; }
+    else if (c == "step") { extern volatile float g_dbgStep; float v = 0; is >> v; g_dbgStep = v > 0 ? 1.f / v : 0.f; }
+    else if (c == "rec") {      // rec <name> <x y w h> <frames> <pictures for the true one> <frames a second of the game's time>
+        std::string n; float fps = 120; TaaRec r = {}; is >> n >> r.x >> r.y >> r.w >> r.h >> r.frames >> r.refs >> fps; r.step = 1.f / fps;
+        r.f = _wfopen((g_modDir + L"rec_" + std::wstring(n.begin(), n.end()) + L".bin").c_str(), L"wb"); if (!r.f) return;
+        const int hd[8] = {0x31434552, r.x, r.y, r.w, r.h, r.frames, g_bbW, g_bbH}; fwrite(hd, 4, 8, r.f);
+        r.phase = r.refs; r.frame = -1; g_rec = r; MemoryBarrier(); g_rec.on = true;
+        for (int i = 0; i < 3000 && g_rec.on; ++i) Sleep(50);
+        fprintf(f, g_rec.on ? "not finished: %d\n" : "recorded\n", g_rec.frame);
+    }
+    else if (c == "ghost") {    // the picture of a moment in motion, and right after it the true one of the same moment (32 or more places in the pixel)
+        std::string n; is >> n >> g_crop[0] >> g_crop[1] >> g_crop[2] >> g_crop[3]; extern bool g_shotFreeze;
+        g_shotFreeze = true; snprintf(g_shotName, sizeof(g_shotName), "%s_a", n.c_str()); Shot(f, 2);
+        extern int TaaRefReset(); g_taaRef = 0; Sleep(30); g_taaRef = 64; TaaRefReset(); Sleep(900);
+        snprintf(g_shotName, sizeof(g_shotName), "%s_b", n.c_str()); Shot(f, 2); g_taaRef = 0; g_dbgFreeze = false;
+    }
     else if (c == "chain") { std::string n; is >> n; wchar_t w[64]; MultiByteToWideChar(CP_ACP, 0, n.c_str(), -1, w, 64); if (MoveFileExW((g_modDir + w).c_str(), (g_modDir + L"cmd.txt").c_str(), MOVEFILE_REPLACE_EXISTING)) RestartGame(); else fprintf(f, "no such file\n"); }
     else if (c == "fresh") { SetEnvironmentVariableW(L"F3R_FRESH", L"1"); RestartGame(); }
     else if (c == "looks") { int v = 1; is >> v; SettingsLook(v); PatchesUpdate(); fprintf(f, "look now %d\n", SettingsLookNow()); }
@@ -229,7 +265,7 @@ static void Run(FILE* f, const std::string& line) {
     else if (c == "menu") {     // until the main menu is there
         Sleep(12000);
     } else if (c == "world") {  // until the world is up and running
-        extern volatile int g_worldRun; int n = 60; is >> n; Sleep(600); int i = 0; for (; i < 450 && g_worldRun < n; ++i) Sleep(100); if (i >= 450) fprintf(f, "no world\n");
+        extern volatile int g_worldRun; int n = 60; is >> n; const DWORD t0 = timeGetTime(); Sleep(600); int i = 0; for (; i < 4500 && g_worldRun < n; ++i) Sleep(10); if (i >= 4500) fprintf(f, "no world\n"); else { const DWORD ms = timeGetTime() - t0; fprintf(f, "after %lu ms\n", ms); char b[32]; snprintf(b, 32, "%lu", ms); Note(b); }
     } else if (c == "cfg") {    // cfg: all of the engine's settings; cfg <part of a name>; cfg <name> <value>
         static const struct { const char* n; uint32_t a; int k; } kCfg[] = {
 #include "cfg_names.inc"
@@ -362,10 +398,13 @@ static LRESULT CALLBACK TestWndProc(HWND w, UINT m, WPARAM a, LPARAM b) {
     if ((m == WM_ACTIVATEAPP && !a) || (m == WM_ACTIVATE && LOWORD(a) == WA_INACTIVE) || (m == WM_NCACTIVATE && !a) || m == WM_KILLFOCUS) return DefWindowProcA(w, m, a, b);
     return CallWindowProcA(s_wndProc, w, m, a, b);
 }
+bool g_shotFreeze = false; void RecPresent();
 void RemoteFrame(IDirect3DDevice9* dev) {
+    RecPresent();
     if (!s_wndProc && g_hwnd) { s_wndProc = (WNDPROC)GetWindowLongPtrA(GetAncestor(g_hwnd, GA_ROOT), GWLP_WNDPROC); SetWindowLongPtrA(GetAncestor(g_hwnd, GA_ROOT), GWLP_WNDPROC, (LONG_PTR)&TestWndProc); }
     InterlockedIncrement(&g_remoteFrames);
     if (!g_shotWanted) return;
+    if (g_shotFreeze) { g_shotFreeze = false; g_dbgFreeze = true; return; }      // (the next picture shows the last step, then nothing moves any more)
     IDirect3DSurface9 *bb = nullptr, *rt = nullptr, *sys = nullptr;
     if (SUCCEEDED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb)) && bb) {
         D3DSURFACE_DESC d; bb->GetDesc(&d);

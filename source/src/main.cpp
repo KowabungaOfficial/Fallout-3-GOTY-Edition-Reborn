@@ -2,6 +2,7 @@
 #include "common.h"
 #include <stdio.h>
 #include <stdarg.h>
+#include <algorithm>
 
 std::wstring g_gameDir, g_modDir;
 bool g_isGame = false;
@@ -36,6 +37,36 @@ static bool DetectGame() {
     const uint8_t* at = (const uint8_t*)0x6ee5ba;
     if ((uint32_t)(uintptr_t)GetModuleHandleW(nullptr) != 0x400000 || !VirtualQuery(at, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT) return false;
     return !memcmp(at, "\xE8\x21\x19\xDA\xFF", 5);
+}
+
+// Is Fallout3.exe on the disk the version the mod is for (the same test as above, in the file)?
+static bool GameFileOk() {
+    FILE* f = _wfopen((g_gameDir + L"Fallout3.exe").c_str(), L"rb"); if (!f) return false;
+    bool ok = false; static uint8_t h[4096];
+    if (fread(h, 1, sizeof(h), f) == sizeof(h)) {
+        const IMAGE_NT_HEADERS32* nt = (const IMAGE_NT_HEADERS32*)(h + std::min<DWORD>(((IMAGE_DOS_HEADER*)h)->e_lfanew, 2048)); const IMAGE_SECTION_HEADER* s = IMAGE_FIRST_SECTION(nt);
+        for (int i = 0; i < nt->FileHeader.NumberOfSections && i < 16; ++i) if (0x2ee5ba >= s[i].VirtualAddress && 0x2ee5ba < s[i].VirtualAddress + s[i].SizeOfRawData) {
+            uint8_t c[5]; ok = nt->OptionalHeader.ImageBase == 0x400000 && !fseek(f, 0x2ee5ba - s[i].VirtualAddress + s[i].PointerToRawData, SEEK_SET) && fread(c, 1, 5, f) == 5 && !memcmp(c, "\xE8\x21\x19\xDA\xFF", 5);
+        }
+    }
+    fclose(f); return ok;
+}
+// The launcher with its "Play" is not needed: the game's Settings have all of it. It loads this file right after it has made its
+// window; the game is started instead and the launcher ends. Shift held down, or "Skip Launcher" off, opens it as ever.
+static BOOL CALLBACK HideWindow(HWND w, LPARAM) { ShowWindow(w, SW_HIDE); return TRUE; }
+static void SkipLauncher() {
+    if (GetEnvironmentVariableW(L"F3R_LAUNCHED", nullptr, 0) || GetAsyncKeyState(VK_SHIFT) < 0) return;      // (the game itself has called for it)
+    if (!GetPrivateProfileIntW(L"Fixes", L"skipLauncher", 1, (g_modDir + L"Fallout3Reborn.ini").c_str()) || !GameFileOk()) return;
+    EnumThreadWindows(GetCurrentThreadId(), &HideWindow, 0);
+    if (HWND w = FindWindowA("Fallout3", nullptr)) {       // it is running already: that one comes to the front (a second one only says "already an instance")
+        if (IsIconic(w)) ShowWindow(w, SW_RESTORE);
+        SetForegroundWindow(w); TerminateProcess(GetCurrentProcess(), 0);
+    }
+    std::wstring exe = g_gameDir + L"Fallout3.exe", cmd = L"\"" + exe + L"\""; STARTUPINFOW si = {}; si.cb = sizeof(si); PROCESS_INFORMATION pi = {};
+    SetEnvironmentVariableW(L"F3R_LAUNCHED", L"1");
+    SetEnvironmentVariableW(L"F3R_FRONT", L"1");           // Windows gives the front to a program started by hand, not to the one that one starts
+    if (CreateProcessW(exe.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, g_gameDir.c_str(), &si, &pi)) { AllowSetForegroundWindow(pi.dwProcessId); TerminateProcess(GetCurrentProcess(), 0); }
+    SetEnvironmentVariableW(L"F3R_LAUNCHED", nullptr);
 }
 
 // Is there a graphics driver DXVK can use (Vulkan 1.3)? Without one DXVK ends the whole program, so it is asked first.
@@ -208,6 +239,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     g_modDir = g_gameDir + L"Fallout3Reborn\\";
 
     g_isGame = DetectGame();
+    if (!g_isGame) { const wchar_t* n = wcsrchr(path, L'\\'); if (n && !_wcsicmp(n + 1, L"FalloutLauncher.exe")) SkipLauncher(); }
     if (!g_isGame) return TRUE;   // the launcher, the G.E.C.K. or another version: a plain pass-through
 
     WaitForPreviousInstance();

@@ -59,7 +59,8 @@ static VsPlace PlaceOf(const DWORD* c) {
                 const uint16_t set = *(const uint16_t*)(e + 4), reg = *(const uint16_t*)(e + 6), cnt = *(const uint16_t*)(e + 8);
                 if (set != 2) continue;
                 if ((!strcmp(nm, "ModelViewProj") || !strcmp(nm, "SkinModelViewProj")) && cnt == 4) r.mvp = reg;
-                else if (!strcmp(nm, "Bones") && cnt == 54) r.bones = reg;
+                else if (!strcmp(nm, "Bones") && cnt == 54) { r.bones = reg; r.kind = MK_BONES; }
+                else if (!strcmp(nm, "WindMatrices") && cnt == 16) { r.bones = reg; r.kind = MK_BRANCH; }
                 else if (!strcmp(nm, "FogParam")) r.fog = reg;
             }
             break;
@@ -89,10 +90,10 @@ void MotionFrame();
 static void AfterDraw(IDirect3DDevice9* d, const MotionCall& call) {
     if (!g_mainRt || (g_stage != ST_WORLD && g_stage != ST_HANDS)) return;
     if (g_stage == ST_WORLD && s_place->fog >= 0) SceneFog(s_vsC[s_place->fog]);
-    if (g_cfg.aaMode != 8 || s_place->mvp < 0 || (s_place->bones == 64)) return;
+    if (!TaaOn() || s_place->mvp < 0 || s_place->kind == MK_NONE) return;
     DWORD zw = 0, ab = 0; d->GetRenderState(D3DRS_ZWRITEENABLE, &zw); if (!zw) return;
-    d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab); if (ab && g_stage == ST_WORLD) return;
-    MotionDraw(d, s_vsC, *s_place, g_stage == ST_HANDS, s_stream0, call);
+    if (s_place->kind == MK_RIGID && !s_place->blend) { d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab); if (ab && g_stage == ST_WORLD) return; }
+    MotionDraw(d, s_vsC, *s_place, g_stage == ST_HANDS, s_stream0, call, s_curVs->c_str());
 }
 typedef HRESULT (WINAPI* CreatePS_t)(IDirect3DDevice9*, const DWORD*, IDirect3DPixelShader9**);
 typedef HRESULT (WINAPI* CreateVS_t)(IDirect3DDevice9*, const DWORD*, IDirect3DVertexShader9**);
@@ -188,6 +189,7 @@ float4 cT : register(c20);       // tint, how much of it
 float4 cF : register(c22);       // fade
 float4 cX : register(c28);       // bloom, the brightness instead of the eye's (0: the eye's), dither, noise
 float4 cS : register(c29);       // highlights: where they begin to be held back, 1 - that, on
+float4 cE : register(c30);       // the place's colours, its tint
 #ifdef AO
 sampler2D sZ : register(s8);     // the scene's depth
 sampler2D sAo : register(s9);    // occlusion, distance (half size)
@@ -220,10 +222,10 @@ float4 main(float2 uv0 : TEXCOORD0, float2 uv1 : TEXCOORD1) : COLOR {
     float3 c = s * (cH.x / l) + max(b.rgb * (0.5 / l) * cX.x, 0);
 #ifdef GRADE
     float y = dot(c, float3(0.299, 0.587, 0.114));
-    c = lerp(y, c, cC.x);
-    c = lerp(c, y * cT.rgb, cT.a);
-    c = (c * cC.w - cC.y) * cC.z + cC.y;
-    c = lerp(c, cF.rgb, cF.a);
+    float3 g = lerp(y, c, cC.x);
+    g = lerp(g, y * cT.rgb, cT.a * cE.y);
+    g = (g * cC.w - cC.y) * cC.z + cC.y;
+    c = lerp(lerp(c, g, cE.x), cF.rgb, cF.a);
 #endif
     if (cS.z > 0) {                      // sunlit ground goes far over white: what is over the start comes ever slower towards it
         float4 v = float4(c, max(max(c.r, max(c.g, c.b)), 0.001));
@@ -338,7 +340,7 @@ struct FxSwap {
         if (s_fx >= FX_SHADOW) {
             if (!g_cfg.shadowSoft || !FxReady(d)) return;
             static uint32_t n = 0; static int last = -1; if (last != (int)g_stage) { last = g_stage; ++n; }
-            const float x[4] = {1.f / std::max(256, g_cfg.shadowRes), g_cfg.aaMode >= 7 ? (n % 64) * 0.0137f : 0.f, 0, 0}; d->SetPixelShaderConstantF(28, x, 1);
+            const float x[4] = {1.f / std::max(256, g_cfg.shadowRes), (TaaOn() || g_cfg.aaMode == 7) ? (n % 64) * 0.0137f : 0.f, 0, 0}; d->SetPixelShaderConstantF(28, x, 1);
             to = s_shadow[s_fx - FX_SHADOW];
         } else if (s_fx == FX_REFRACT) { if (g_cfg.heat || !FxReady(d)) return; to = s_noHaze; }
         else {
@@ -350,8 +352,9 @@ struct FxSwap {
             const float x[4] = {g_cfg.bloom ? 1.f : 0.f, g_cfg.eyeAdapt ? 0.f : std::max(c1[0], s_fixedLum), g_cfg.dither ? 1.f / 255.f : 0.f, 1.f + (n % 61) * 0.37f};
             d->SetPixelShaderConstantF(28, x, 1);
             const float soft = std::min(1.f, std::max(0.f, g_cfg.highlights)), hs[4] = {0.8f - 0.5f * soft, 0.2f + 0.5f * soft, soft > 0.f ? 1.f : 0.f, 0}; d->SetPixelShaderConstantF(29, hs, 1);
+            const float cg[4] = {g_cfg.colorGrade ? 1.f : 0.f, g_cfg.tint ? 1.f : 0.f, 0, 0}; d->SetPixelShaderConstantF(30, cg, 1);
             ao = SceneAoWaits(); if (ao) SceneAoBind(d);
-            to = s_final[(s_fx == FX_FINALCIN && g_cfg.colorGrade) + 2 * ao];
+            to = s_final[(s_fx == FX_FINALCIN) + 2 * ao];
             if (g_hdrLog) {
                 g_hdrLog = 0; float k[23][4]; d->GetPixelShaderConstantF(0, k[0], 23);
                 Log("Last shader %s: aim %g %g %g %g, saturation %g grey %g contrast %g brightness %g, tint %g %g %g x %g, fade %g %g %g x %g", s_curPs->c_str(), k[1][0], k[1][1], k[1][2], k[1][3],
@@ -379,6 +382,16 @@ static struct { void* p; const std::string* name; int fx; bool water; } s_psFast
 static struct { void* p; const std::string* name; const VsPlace* at; } s_vsFast[256];
 static bool s_water = false;
 static inline uint32_t Slot(const void* p) { const uint32_t v = (uint32_t)(uintptr_t)p; return (v >> 4 ^ v >> 12) & 255; }
+// Which shaders place their points in their own way.
+static void Kind(Vs& v) {
+    const std::string& n = v.name; auto is = [&](const char* p) { return n.compare(0, strlen(p), p) == 0; };
+    v.at.blend = is("HAIR") || is("SKIN") || is("SM3");
+    if (is("STLEAF")) v.at.kind = MK_LEAF;
+    else if (is("GRASS2")) {                                   // GRASS2000 to 2023 and GRASS23x000 to 023
+        const int k = atoi(n.c_str() + (n[6] == '3' ? 8 : 6));
+        v.at.kind = k >= 16 && k < 20 ? MK_GRASSE : k == 20 || k == 22 || k == 23 ? MK_NONE : k % 4 >= 2 || k == 21 ? MK_GRASSB : MK_GRASS;
+    }
+}
 static HRESULT WINAPI Hk_CreatePS(IDirect3DDevice9* d, const DWORD* fn, IDirect3DPixelShader9** out) {
     HRESULT hr = o_CreatePS(d, fn, out);
     if (SUCCEEDED(hr) && out && *out) { s_psFast[Slot(*out)].name = nullptr; if (!g_modDraw) s_ps[*out] = NameOf(fn); }
@@ -386,7 +399,7 @@ static HRESULT WINAPI Hk_CreatePS(IDirect3DDevice9* d, const DWORD* fn, IDirect3
 }
 static HRESULT WINAPI Hk_CreateVS(IDirect3DDevice9* d, const DWORD* fn, IDirect3DVertexShader9** out) {
     HRESULT hr = o_CreateVS(d, fn, out);
-    if (SUCCEEDED(hr) && out && *out) { s_vsFast[Slot(*out)].name = nullptr; if (!g_modDraw) s_vs[*out] = {NameOf(fn), PlaceOf(fn)}; }
+    if (SUCCEEDED(hr) && out && *out) { s_vsFast[Slot(*out)].name = nullptr; if (!g_modDraw) { Vs v = {NameOf(fn), PlaceOf(fn)}; Kind(v); s_vs[*out] = v; } }
     return hr;
 }
 static HRESULT WINAPI Hk_SetPS(IDirect3DDevice9* d, IDirect3DPixelShader9* p) {

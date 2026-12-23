@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <math.h>
 #include <stddef.h>
+#include <shlobj.h>
 
 template <class T> static T& At(uint32_t a) { return *(T*)(uintptr_t)a; }
 struct Option { void* vt; const char* name; void (__cdecl* click)(); uint32_t page; };
@@ -48,7 +49,8 @@ static void Build() {
     Add("Renderer", PG_GRAPHICS, I(renderer), true, {0, 1}, {"Vulkan", "DirectX 9"});
     OnOff("V-Sync", PG_GRAPHICS, I(vsync), true);
     Add("Frame Rate Limit", PG_GRAPHICS, I(fpsCap), false, {0, 30, 40, 60, 72, 75, 90, 100, 120, 144, 165, 180, 200, 240, 360, 1000}, {"Screen", "30", "40", "60", "72", "75", "90", "100", "120", "144", "165", "180", "200", "240", "360", "None"});
-    Add("Anti-Aliasing", PG_GRAPHICS, I(aaMode), false, {0, 1, 2, 3, 4, 5, 6, 7, 8}, {"Off", "FXAA", "SMAA Low", "SMAA Medium", "SMAA High", "SMAA Ultra", "FXAA Ultra", "SMAA Temporal", "TAA"});
+    Add("Anti-Aliasing", PG_GRAPHICS, I(aaMode), false, {0, 9, 10, 11, 1, 6, 2, 3, 4, 5, 7, 8}, {"Off", "MSAA 2x", "MSAA 4x", "MSAA 8x", "FXAA", "FXAA Ultra", "SMAA Low", "SMAA Medium", "SMAA High", "SMAA Ultra", "SMAA T2x", "TAA"});
+    OnOff("MSAA Transparency", PG_GRAPHICS, I(msaaAlpha), true); OnOff("MSAA Water", PG_GRAPHICS, I(msaaWater), true);
     Steps("TAA Sharpness", PG_GRAPHICS, F(taaSharp), 0.f, 1.f, 0.1f, "%.0f%%", 100);
     OnOff("TAA: SMAA Assist", PG_GRAPHICS, I(taaSmaa));
     Add("Texture Filter", PG_GRAPHICS, I(aniso), true, {1, 2, 4, 8, 16}, {"Trilinear", "2x", "4x", "8x", "16x"});
@@ -73,9 +75,9 @@ static void Build() {
     Steps("Occlusion Strength", PG_SHADOWS, F(aoStrength), 0.25f, 2.f, 0.25f, "%.0f%%", 100);
     // Effects
     OnOff("Motion Blur", PG_EFFECTS, I(motionBlur)); OnOff("Depth of Field", PG_EFFECTS, I(dof)); OnOff("Hit Blur", PG_EFFECTS, I(radialBlur)); OnOff("Bloom", PG_EFFECTS, I(bloom));
-    { const std::vector<float> v = {0, 0.25f, 0.5f, 0.75f, 1}; const std::vector<const char*> n = {"Off", "25%", "50%", "75%", "100%"};
+    { std::vector<float> v; std::vector<const char*> n; for (int i = 0; i <= 10; ++i) { v.push_back(i * 0.1f); n.push_back(i ? Text("%.0f%%", i * 10) : "Off"); }
       Add("Soft Highlights", PG_EFFECTS, F(highlights), false, v, n); Add("Surface Shine", PG_EFFECTS, F(shine), false, v, n); }
-    OnOff("Eye Adaptation", PG_EFFECTS, I(eyeAdapt)); OnOff("Color Grading", PG_EFFECTS, I(colorGrade)); OnOff("Fog", PG_EFFECTS, I(fog)); OnOff("Heat Haze", PG_EFFECTS, I(heat));
+    OnOff("Eye Adaptation", PG_EFFECTS, I(eyeAdapt)); OnOff("Color Tint", PG_EFFECTS, I(tint)); OnOff("Color Grading", PG_EFFECTS, I(colorGrade)); OnOff("Fog Outdoors", PG_EFFECTS, I(fog)); OnOff("Fog Indoors", PG_EFFECTS, I(fogIndoors)); OnOff("Heat Haze", PG_EFFECTS, I(heat));
     OnOff("Sun Glare", PG_EFFECTS, I(sunGlare)); OnOff("Sun Rays", PG_EFFECTS, I(sunbeams)); OnOff("Blood on Screen", PG_EFFECTS, I(screenBlood)); OnOff("Camera Shake", PG_EFFECTS, I(cameraShake));
     // Picture
     Steps("Sharpening", PG_PICTURE, F(sharpen), 0.f, 1.f, 0.1f, "%.0f%%", 100);
@@ -88,7 +90,7 @@ static void Build() {
     Steps("Weapon View", PG_CAMERA, F(fovWeapon), 45.f, 90.f, 5.f, "%.0f", 1);
     OnOff("Idle Camera", PG_CAMERA, I(idleCamera));
     Add("Wide Screen HUD", PG_CAMERA, I(hudEdges), true, {0, 1}, {"Centered", "Edges"});
-    OnOff("Skip Title Cards", PG_CAMERA, I(skipIntro)); OnOff("Autosave Copies", PG_CAMERA, I(autosaveCopies));
+    OnOff("Skip Title Cards", PG_CAMERA, I(skipIntro)); OnOff("Skip Launcher", PG_CAMERA, I(skipLauncher)); OnOff("Autosave Copies", PG_CAMERA, I(autosaveCopies));
     OnOff("Mouse Acceleration", PG_CAMERA, I(mouseAccel), true);
     OnOff("Full Radio Volume", 0x20, I(fixAudio));                 // on the game's own Audio page
     // Controller
@@ -105,7 +107,7 @@ static void Build() {
 
 // ------------------------------------------------------------------ reading and applying
 static std::vector<std::pair<UserOption*, int>> s_live;           // the entries that exist now, and their settings
-static bool s_needRestart = false, s_changed = false; static int s_page = 0; static DWORD s_changedAt = 0;
+static bool s_touched = false, s_changed = false, s_later = false; static int s_page = 0; static DWORD s_changedAt = 0;
 static float Get(const Def& d) {
     if (d.off == kSize) { for (size_t i = 0; i < s_sizes.size(); ++i) if (s_sizes[i] == std::make_pair(g_cfg.width, g_cfg.height)) return (float)i; return 0; }
     if (d.off == kLook) return (float)SettingsLookNow();
@@ -124,7 +126,7 @@ static void __cdecl Changed(UserOption* o) {
         const int i = std::max(0, std::min(o->value, (int)d->v.size() - 1));
         if (Nearest(*d, Get(*d)) == i && d->off != kLook) return;
         Put(*d, d->v[i]); s_changed = true; s_changedAt = GetTickCount();
-        if (d->restart) s_needRestart = true;
+        s_touched = true; s_later = false;
         PatchesUpdate();
     } else {
         o->value = Nearest(*d, Get(*d));
@@ -158,26 +160,71 @@ static void (__fastcall* o_MenuMade)(void*, void*, uint32_t, uint32_t);
 static void __fastcall Hk_MenuMade(void* m, void* e, uint32_t a, uint32_t b) { Trait(Part(1), "_number_of_visible_items", 11.f); o_MenuMade(m, e, a, b); }
 template <int P> static void __cdecl Open() { ShowPage(P); }
 static bool InGameNow() { uint8_t* m = Menu(); return m && (At<uint32_t>((uint32_t)(uintptr_t)m + 0x1a0) & 1); }
-static void __cdecl RestartAnswer() { const char a = ((char (__cdecl*)())0x619750)(); Log("Restart question: answer %d", a); if (a == 1) RestartGame(); }
-static void AskRestart(bool playing) {
-    ((uint32_t (__cdecl*)(const char*, void*, void*, void*, int, int, const char*, const char*, int))0x619700)(
-        playing ? "Some of these changes are used after the game is started again. Progress since your last save is lost if you restart now." : "Some of these changes are used after the game is started again.",
-        nullptr, nullptr, (void*)&RestartAnswer, 0, 0x17, "Later", "Restart now", 0);
+// ------------------------------------------------------------------ settings that need the game started again
+// Back in the main menu the game closes and opens again by itself. In a running game it asks first, saves ("RebornRestart",
+// always the same file), and the new start loads that save.
+static Settings s_started; static int s_saving = 0; static FILETIME s_savedBefore; static DWORD s_saveAt = 0;
+static int Msaa(int mode) { return mode >= 9 ? 1 << (mode - 8) : 0; }
+static bool NeedsRestart() {
+    if (Msaa(g_cfg.aaMode) != Msaa(s_started.aaMode)) return true;
+    for (auto& d : s_defs) if (d.restart && d.off != kSize) {
+        if ((d.off == offsetof(Settings, msaaAlpha) || d.off == offsetof(Settings, msaaWater)) && !MsaaNow()) continue;
+        if (memcmp((char*)&g_cfg + d.off, (char*)&s_started + d.off, 4)) return true;
+    }
+    return g_cfg.width != s_started.width || g_cfg.height != s_started.height;
 }
+static std::wstring SavePath() { wchar_t p[MAX_PATH] = L""; SHGetFolderPathW(nullptr, CSIDL_PERSONAL, nullptr, 0, p); return std::wstring(p) + L"\\My Games\\Fallout3\\Saves\\RebornRestart.fos"; }
+static bool SaveTime(FILETIME* t, DWORD* size) { WIN32_FILE_ATTRIBUTE_DATA a; if (!GetFileAttributesExW(SavePath().c_str(), GetFileExInfoStandard, &a)) { *t = FILETIME{}; *size = 0; return false; } *t = a.ftLastWriteTime; *size = a.nFileSizeLow; return true; }
+bool ConsoleRun(const char* line);
+static void __cdecl RestartAnswer() {
+    const char a = ((char (__cdecl*)())0x619750)(); Log("Restart question: answer %d", a);
+    if (a != 1) { s_later = true; return; }
+    DWORD n; SaveTime(&s_savedBefore, &n); s_saving = 1; s_saveAt = GetTickCount();
+}
+static void __cdecl PlainAnswer() { if (((char (__cdecl*)())0x619750)() == 1) RestartGame(); else s_later = true; }
+static void Ask(const char* text, void (__cdecl* answer)()) {
+    ((uint32_t (__cdecl*)(const char*, void*, void*, void*, int, int, const char*, const char*, int))0x619700)(text, nullptr, nullptr, (void*)answer, 0, 0x17, "Later", "Restart now", 0);
+}
+static void Restart() {                                          // the player has left the Settings
+    if (s_later || s_saving || !NeedsRestart()) return;
+    if (InGameNow() || !Menu()) Ask("Some of these changes need the game to start again. It saves your game first and brings you back to this place.", &RestartAnswer);
+    else { Log("Settings that need a new start were changed"); RestartGame(); }
+}
+static void SaveThenRestart() {
+    if (!s_saving) return;
+    if (s_saving == 1) { s_saving = 2; ConsoleRun("save RebornRestart"); return; }
+    FILETIME t; DWORD n; static DWORD size = 0;
+    if (SaveTime(&t, &n) && CompareFileTime(&t, &s_savedBefore) && n > 10000 && n == size) {
+        if (++s_saving > 20) { SetEnvironmentVariableW(L"F3R_LOAD", L"RebornRestart"); RestartGame(); s_saving = 0; }
+        return;
+    }
+    size = n; if (s_saving > 2) s_saving = 2;
+    if (GetTickCount() - s_saveAt > 8000) { s_saving = 0; Log("The save before the new start did not come"); Ask("The game could not be saved now. Restart without saving? Progress since your last save is lost.", &PlainAnswer); }
+}
+void SaveAndRestart() { DWORD n; SaveTime(&s_savedBefore, &n); s_saveAt = GetTickCount(); s_saving = 1; }      // (debug remote)
+// After such a start: the save is loaded as soon as the main menu is there.
+static bool s_quick = false;
+static void LoadAfterRestart(bool ready) {
+    static wchar_t name[64] = L""; static int st = 0;
+    if (st == 0) { st = GetEnvironmentVariableW(L"F3R_LOAD", name, 64) ? 1 : 3; SetEnvironmentVariableW(L"F3R_LOAD", nullptr); s_quick = st == 1; }
+    if (st == 1 && ready) { st = 2; } else if (st >= 2 && st < 3 && ready) { char c[100]; snprintf(c, sizeof(c), "load %ls", name); Log("Back to the game: %s", c); ConsoleRun(c); st = 3; }
+}
+
+static bool Enabled(int list) { uint8_t* m = Menu(); return m && ((char (__fastcall*)(void*))0x67a880)(m + list) != 0; }
 static void (__cdecl* o_Back)();
 static void __cdecl Hk_Back() {
-    const int page = s_page;
+    const bool leaves = Enabled(0xac) && !Enabled(0xdc) && !Enabled(0x10c);      // from the list of pages back to the menu
     o_Back();
-    if (!page) return;
-    s_page = 0;
-    if (s_changed) { s_changed = false; SettingsSave(); }
-    if (s_needRestart) { s_needRestart = false; AskRestart(InGameNow()); }
+    if (s_page) { s_page = 0; if (s_changed) { s_changed = false; SettingsSave(); } }
+    if (leaves && s_touched && !InGameNow()) { s_touched = false; Restart(); }
 }
-// Escape in the pause menu closes all of it at once, without Back.
+// In a running game the question comes when the pause menu closes: a message would open behind it.
+static bool InWorld() { const uint8_t* p = At<uint8_t*>(0x107a104); return p && *(void* const*)(p + 0x3c); }
 static void SaveChanges() {
     const bool open = Menu() != nullptr;
     if (s_changed && (!open || GetTickCount() - s_changedAt > 1000)) { s_changed = false; SettingsSave(); }
-    if (s_page && !open) { s_page = 0; if (s_needRestart) { s_needRestart = false; AskRestart(true); } }
+    if (!open) { s_page = 0; if (s_touched && InWorld()) { s_touched = false; Restart(); } }
+    SaveThenRestart();
 }
 static int Append(uint32_t array, void* e) { const int i = ((int (__fastcall*)(void*, void*))0x5e5350)((void*)(uintptr_t)array, nullptr); At<void**>(array + 4)[i] = e; return i; }
 static void* Alloc(int n) { return ((void* (__fastcall*)(void*, void*, int))0x86b930)((void*)0x1090a78, nullptr, n); }
@@ -187,6 +234,9 @@ static void __cdecl Hk_BuildLists() {
     Build(); s_live.clear(); s_page = 0;
     // the game's own sliders for what the mod's Detail and Shadows pages set
     const uint32_t kOurs[] = {0x67b400, 0x67b530, 0x67b660, 0x679cb0, 0x679dd0, 0x679f10, 0x67a050, 0x67a190, 0x67a2b0};
+    // the main menu without "LIVE" and "Downloads": there is nothing behind either of them any more
+    Option** op = At<Option**>(0xf6b3ac); const int no = At<int>(0xf6b3b0);
+    for (int i = 0; i < no; ++i) if (op[i] && ((uint32_t)(uintptr_t)op[i]->click == 0x679800 || (uint32_t)(uintptr_t)op[i]->click == 0x67f830)) op[i]->page = 0;
     UserOption** u = At<UserOption**>(0xf6b3bc); const int nu = At<int>(0xf6b3c0);
     for (int i = 0; i < nu; ++i) if (u[i]) for (uint32_t k : kOurs) if ((uint32_t)(uintptr_t)u[i]->change == k) u[i]->page = 0;
     static const struct { const char* n; void (__cdecl* f)(); } kPages[] = {{"Graphics", &Open<PG_GRAPHICS>}, {"Detail", &Open<PG_DETAIL>}, {"Shadows", &Open<PG_SHADOWS>}, {"Effects", &Open<PG_EFFECTS>},
@@ -235,7 +285,9 @@ void NativeMenuFrame() {
     if (g_cfg.fixCrashes) PipBoyPages();
     // the title cards before the main menu: on to the last one, as a key press does
     static int cards = 0; uint8_t* load = At<uint8_t*>(0x10769ac);
-    if (g_cfg.skipIntro && cards < 40 && At<uint8_t>(0xf6ae1c) && load && Menu() && ++cards % 4 == 0) ((void (__fastcall*)(void*))0x658af0)(load);
+    static int calm = 0; calm = Menu() && !InGameNow() && (!load || !At<uint8_t>(0xf6ae1c)) ? calm + 1 : 0;       // the main menu is there and waits
+    LoadAfterRestart(calm > 30);
+    if ((g_cfg.skipIntro || s_quick) && cards < 40 && At<uint8_t>(0xf6ae1c) && load && Menu() && ++cards % 4 == 0) ((void (__fastcall*)(void*))0x658af0)(load);
 }
 // "Reset your control mappings?" is answered after its page may have closed (the page closes when the player changes between
 // controller and keyboard): the game then went through another list's entries and crashed.
@@ -250,6 +302,7 @@ static void __cdecl Hk_ResetControls() {
     Log("Controls reset (their page was closed already)");
 }
 void NativeMenuInstall() {
+    s_started = g_cfg;
     if (g_cfg.fixCrashes) GameCodeHook((void*)0x67d6b0, (void*)&Hk_ResetControls, (void**)&o_ResetControls, "the answer to the controls question");
     GameCodeHook((void*)0x681d60, (void*)&Hk_BuildLists, (void**)&o_BuildLists, "the Settings menu");
     GameCodeHook((void*)0x67f920, (void*)&Hk_FillPage, (void**)&o_FillPage, "a page of the Settings menu");

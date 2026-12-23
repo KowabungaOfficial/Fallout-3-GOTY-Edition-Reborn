@@ -146,8 +146,19 @@ static HRESULT WINAPI Hk_CreateDevice(IDirect3D9* d3d, UINT adapter, D3DDEVTYPE 
     return hr;
 }
 
+// The game does not know Intel's graphics: with some of them it crashes. It is told of a card it knows.
+typedef HRESULT (WINAPI* GetAdapterIdentifier_t)(IDirect3D9*, UINT, DWORD, D3DADAPTER_IDENTIFIER9*); static GetAdapterIdentifier_t o_GetAdapterIdentifier;
+static HRESULT WINAPI Hk_GetAdapterIdentifier(IDirect3D9* d3d, UINT adapter, DWORD flags, D3DADAPTER_IDENTIFIER9* id) {
+    const HRESULT hr = o_GetAdapterIdentifier(d3d, adapter, flags, id); if (FAILED(hr) || !id) return hr;
+    const bool other = g_cfg.gpuNvidia || (g_cfg.fixCrashes && id->VendorId == 0x8086);
+    static bool told = false; if (!told) { told = true; Log("Graphics card: %s (%04lx:%04lx)%s", id->Description, id->VendorId, id->DeviceId, other ? ", a GeForce GTX 680 for the game" : ""); }
+    if (other) { id->VendorId = 0x10de; id->DeviceId = 0x1180; id->SubSysId = 0; id->Revision = 0xa1; strcpy(id->Description, "NVIDIA GeForce GTX 680"); }
+    return hr;
+}
+
 void HookD3D9(IDirect3D9* d3d) {
     void* p;
+    if ((p = VtableHook(d3d, 5,  (void*)&Hk_GetAdapterIdentifier))) o_GetAdapterIdentifier = (GetAdapterIdentifier_t)p;
     if ((p = VtableHook(d3d, 16, (void*)&Hk_CreateDevice)))        o_CreateDevice = (CreateDevice_t)p;
     if ((p = VtableHook(d3d, 6,  (void*)&Hk_GetAdapterModeCount))) o_GetAdapterModeCount = (GetAdapterModeCount_t)p;
     if ((p = VtableHook(d3d, 7,  (void*)&Hk_EnumAdapterModes)))    o_EnumAdapterModes = (EnumAdapterModes_t)p;

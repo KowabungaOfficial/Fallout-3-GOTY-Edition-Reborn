@@ -2,11 +2,14 @@ Building Fallout 3 GOTY Edition Reborn
 ======================================
 Cross-compiled on Linux with MinGW-w64 (i686-w64-mingw32-g++, C++17).
 
-Dependencies (./get-deps.sh downloads the first three into deps/; build.sh
-also takes IMGUI, MH and SDL from the environment; SMAA is in src/smaa):
+Dependencies (./get-deps.sh downloads the first five into deps/; build.sh
+also takes IMGUI, MH, SDL, OGG and VORBIS from the environment; SMAA is in
+src/smaa):
   Dear ImGui 1.91.9b   https://github.com/ocornut/imgui
   SDL 3.4.22 (static, i686)  https://github.com/libsdl-org/SDL
   MinHook (6c159f4)    https://github.com/TsudaKageyu/minhook
+  libogg 1.3.5         https://github.com/xiph/ogg
+  libvorbis 1.3.7      https://github.com/xiph/vorbis
   DXVK 3.2.1           https://github.com/doitsujin/dxvk  (d3d9 only, built
                        separately; the built d3d9.dll is in
                        Fallout3Reborn/dxvk)
@@ -62,14 +65,28 @@ engine.cpp
   Interface lists  0xBEDC80, 0xBEE1C0 and 0xBEE3A0 change lists that another
                 thread reads; they take the lock the rest of the code uses.
   Quitting      the call at 0x6EED57: settings are saved, the process ends.
+  Loading picture  its thread (0x6596B0) drew 20 pictures a second; the 50 ms
+                at 0x65975D are 8 now.
+  MSAA          the engine's own (iMultiSample and the two settings next to
+                it), given to it before it makes its device.
+  Fog indoors   0xAA2D00 gives the fog in use; in a room (the player's cell,
+                +0x3C) its distance goes out of sight, and the cell's objects
+                with the mist models (FXMist and the like) are hidden.
+  Files         the C runtime's table of open files (0x117A770) grows from 512
+                to 2048 entries.
 scene.cpp       the world's depth while the game goes on to the hands: with TAA
                 they get the near half of its range instead of a cleared
                 buffer, the other modes keep a copy. Ambient occlusion (half
                 size, edge-aware), sun rays. The sun
                 is TES (0x107A0D8) +0x68 sky, +0x28 sun, +0x04 its node.
-motion.cpp      what moves by itself (people, objects, the weapon) is drawn
-                once more into a picture of its movement, for TAA, all in one
-                go when the scene is complete.
+                With MSAA the depth is turned into an ordinary one with the
+                "RESZ" way of AMD's drivers, which DXVK has as well.
+motion.cpp      what moves by itself (people with their heads and hair,
+                objects, the weapon, grass, leaves) is drawn once more into a
+                picture of its movement, for TAA, all in one go when the scene
+                is complete. The engine works with places seen from the
+                camera (its origin is at 0x108F04C), so what stands still is
+                told apart with the camera's own movement taken off.
 targets.cpp     the game's one depth buffer is made as a texture (INTZ), so
                 shaders can read it.
 shaders.cpp     names the game's shaders (from shaderpackage), swaps its last
@@ -86,6 +103,10 @@ nativemenu.cpp  the pages in the game's Settings: entries are the game's own
                 option objects, made at 0x681D60 and shown by 0x67F920. The
                 Pip-Boy's pages are made again when controller and keyboard
                 change (InventoryMenu's own handler for that is empty).
+                Settings that need a new start: in the main menu the game
+                starts again when the Settings are left; in a running game it
+                asks when the pause menu closes, saves as RebornRestart,
+                starts again and loads that save.
 input.cpp       XInput calls 2 and 3 of the game, SDL pads, DirectInput. The
                 game is told "no controller" while keyboard and mouse are what
                 was used last; its message box about it is left out
@@ -93,16 +114,23 @@ input.cpp       XInput calls 2 and 3 of the game, SDL pads, DirectInput. The
 buttons.cpp     the button pictures in Interface\Shared\InterfaceShared0.dds
                 are swapped when that texture is set.
 saves.cpp       copies of the autosave, before 0x6D5EE0 writes over it.
-main.cpp        loads DXVK or Windows' own Direct3D 9. A Vulkan 1.3 driver is
-                asked for first (DXVK ends the program without one), and a
-                start with Vulkan that never got to a picture is followed by
-                one with DirectX 9.
-window.cpp      the window, the picture's shape in it, starting again.
+sound.cpp       the voices go through libvorbis 1.3.7 inside the mod (the
+                game's imports are turned to it), and Windows' own MP3 decoder
+                is put into the music's DirectShow graph before others.
+main.cpp        in FalloutLauncher.exe: starts Fallout3.exe and ends the
+                launcher (not with Shift held down). In the game: loads DXVK
+                or Windows' own Direct3D 9. A Vulkan 1.3 driver is asked for
+                first (DXVK ends the program without one), and a start with
+                Vulkan that never got to a picture is followed by one with
+                DirectX 9.
+window.cpp      the window, the picture's shape in it, starting again, the
+                cursor kept on the game's screen.
 
 
 Testing
 -------
-[Debug] dbgRemote=1 in Fallout3Reborn.ini lets the mod read commands from
+[Debug] dbgRemote=1 in Fallout3Reborn.ini (or in test.ini in the same folder,
+which is used instead when it is there) lets the mod read commands from
 Fallout3Reborn\cmd.txt (remote.cpp): console lines, pictures, controllers made
 by SDL, frame rates, the height of a jump and the speed of walking, the
 graphics card's time for each pass (gpu), the processor's for each function

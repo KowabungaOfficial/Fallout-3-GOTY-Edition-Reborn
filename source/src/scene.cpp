@@ -13,6 +13,7 @@ bool VertexShaderCode(const std::string& src, std::vector<uint8_t>& out);
 int g_stage = ST_NONE;
 bool g_mainRt = false, g_handsNear = false;
 static IDirect3DTexture9* s_depth = nullptr;                      // the game's own depth buffer (not ours to keep)
+static IDirect3DTexture9* s_msDepth = nullptr;                    // with MSAA: the scene's depth with one sample a pixel
 static UINT s_tw = 0, s_th = 0, s_dw = 0, s_dh = 0;                 // its size, and the screen's part of it
 static IDirect3DTexture9 *s_world = nullptr, *s_all = nullptr;     // R32F: the world's depth, everything's (the hands at half)
 static IDirect3DTexture9 *s_ao[2] = {}, *s_aoZ = nullptr;          // half size: occlusion, distance; distances alone, with three smaller ones
@@ -199,7 +200,7 @@ IDirect3DTexture9* SceneDepthTexture() { return s_depth; }
 void SceneFog(const float* f) { memcpy(s_fog, f, 16); }
 bool SceneJitterNow(float* jx, float* jy) { *jx = s_jx; *jy = s_jy; return s_jx != 0.f || s_jy != 0.f; }
 void SceneLost() {
-    IDirect3DTexture9** t[] = {&s_world, &s_all, &s_ao[0], &s_ao[1], &s_aoZ, &s_ray[0], &s_ray[1]};
+    IDirect3DTexture9** t[] = {&s_world, &s_all, &s_ao[0], &s_ao[1], &s_aoZ, &s_ray[0], &s_ray[1], &s_msDepth};
     for (auto p : t) if (*p) { (*p)->Release(); *p = nullptr; }
     if (s_state) { s_state->Release(); s_state = nullptr; }
     g_stage = ST_NONE; s_worldKept = false; g_mainRt = false;
@@ -258,12 +259,42 @@ static bool Tex(IDirect3DDevice9* d, UINT w, UINT h, D3DFORMAT f, IDirect3DTextu
     if (FAILED(d->CreateTexture(w, h, 1, D3DUSAGE_RENDERTARGET, f, D3DPOOL_DEFAULT, t, nullptr))) { *t = nullptr; return false; }
     return true;
 }
-static bool Temporal() { return g_cfg.aaMode >= 7; }
+// With MSAA the scene's depth has several samples a pixel and shaders can not read it. AMD's cards and DXVK make an ordinary
+// one of it on request ("RESZ"); without that there is no ambient occlusion next to MSAA.
+static int s_resz = 0;      // 0 not asked, 1 yes, -1 no
+static bool SceneMsaaDepth(IDirect3DDevice9* d, bool resolve) {
+    if (!s_resz) {
+        IDirect3D9* o = nullptr; D3DDEVICE_CREATION_PARAMETERS cp = {}; d->GetDirect3D(&o); d->GetCreationParameters(&cp);
+        s_resz = o && SUCCEEDED(o->CheckDeviceFormat(cp.AdapterOrdinal, cp.DeviceType, D3DFMT_X8R8G8B8, D3DUSAGE_RENDERTARGET, D3DRTYPE_SURFACE, (D3DFORMAT)MAKEFOURCC('R', 'E', 'S', 'Z'))) ? 1 : -1;
+        if (o) o->Release(); if (s_resz < 0 && g_usingDxvk) s_resz = 1;
+        Log("MSAA: the scene's depth %s", s_resz > 0 ? "can be read for the ambient occlusion" : "can not be read with this driver, so no ambient occlusion");
+    }
+    if (s_resz < 0) return false;
+    const bool was = g_modDraw; g_modDraw = true;
+    if (!s_msDepth && FAILED(d->CreateTexture(g_bbW, g_bbH, 1, D3DUSAGE_DEPTHSTENCIL, (D3DFORMAT)MAKEFOURCC('I', 'N', 'T', 'Z'), D3DPOOL_DEFAULT, &s_msDepth, nullptr))) { s_msDepth = nullptr; s_resz = -1; g_modDraw = was; return false; }
+    s_depth = s_msDepth; s_tw = g_bbW; s_th = g_bbH;
+    bool ok = true;
+    if (resolve) {
+        IDirect3DSurface9* ds = nullptr; D3DSURFACE_DESC sd = {}; d->GetDepthStencilSurface(&ds); ok = ds && SUCCEEDED(ds->GetDesc(&sd)) && sd.MultiSampleType != D3DMULTISAMPLE_NONE && (int)sd.Width == g_bbW && (int)sd.Height == g_bbH;
+        if (ds) ds->Release();
+        if (ok && s_state) {
+            s_state->Capture();
+            const float p[3] = {0, 0, 0};
+            d->SetVertexShader(nullptr); d->SetPixelShader(nullptr); d->SetFVF(D3DFVF_XYZ); d->SetTexture(0, s_msDepth);
+            d->SetRenderState(D3DRS_ZENABLE, FALSE); d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE); d->SetRenderState(D3DRS_COLORWRITEENABLE, 0);
+            d->DrawPrimitiveUP(D3DPT_POINTLIST, 1, p, sizeof(p));      // the driver takes the texture and the depth in use at a draw
+            d->SetRenderState(D3DRS_POINTSIZE, 0x7FA05000); d->SetRenderState(D3DRS_POINTSIZE, 0);
+            s_state->Apply();
+        }
+    }
+    g_modDraw = was; return ok;
+}
+static bool Temporal() { return (g_cfg.aaMode == 7 || g_cfg.aaMode == 8) && !MsaaNow(); }
 extern int g_dbgPlain;
-static int AoKind() { return g_cfg.ao <= 1 ? 0 : g_cfg.aaMode == 8 && !(g_dbgPlain & 2) ? 2 : 1; }
+static int AoKind() { return g_cfg.ao <= 1 ? 0 : TaaOn() && !(g_dbgPlain & 2) ? 2 : 1; }
 static bool Ready(IDirect3DDevice9* d) {
     if (s_dev != d) {
-        s_dev = d; s_failed = false; s_state = nullptr; s_world = s_all = s_ao[0] = s_ao[1] = s_aoZ = nullptr; s_vs = nullptr;
+        s_dev = d; s_failed = false; s_state = nullptr; s_msDepth = MsaaNow() ? s_msDepth : nullptr; s_world = s_all = s_ao[0] = s_ao[1] = s_aoZ = nullptr; s_vs = nullptr;
         s_ray[0] = s_ray[1] = nullptr; s_psRay[0] = s_psRay[1] = s_psRay[2] = nullptr;
         s_psCopy = s_psMerge = s_psAo[0] = s_psAo[1] = s_psAo[2] = s_psAoZ = s_psBlur = s_psApply = nullptr;
     }
@@ -280,7 +311,7 @@ static bool Ready(IDirect3DDevice9* d) {
         if (ok && !s_aoZ && FAILED(d->CreateTexture((s_dw + 1) / 2, (s_dh + 1) / 2, 4, D3DUSAGE_RENDERTARGET, D3DFMT_R32F, D3DPOOL_DEFAULT, &s_aoZ, nullptr))) { s_aoZ = nullptr; ok = false; }
     }
     if (ok && g_cfg.sunbeams) ok = PS(d, kRayMask, &s_psRay[0]) && PS(d, kRayBlur, &s_psRay[1]) && PS(d, kRayAdd, &s_psRay[2]) && Tex(d, s_dw / 4, s_dh / 4, D3DFMT_A16B16G16R16F, &s_ray[0]) && Tex(d, s_dw / 4, s_dh / 4, D3DFMT_A16B16G16R16F, &s_ray[1]);
-    if (ok && Temporal() && g_cfg.aaMode != 8) ok = Tex(d, s_dw, s_dh, D3DFMT_R32F, &s_world) && Tex(d, s_dw, s_dh, D3DFMT_R32F, &s_all);
+    if (ok && Temporal() && !TaaOn()) ok = Tex(d, s_dw, s_dh, D3DFMT_R32F, &s_world) && Tex(d, s_dw, s_dh, D3DFMT_R32F, &s_all);
     if (ok && !s_state) ok = SUCCEEDED(d->CreateStateBlock(D3DSBT_ALL, &s_state));
     g_modDraw = was;
     if (!ok) { s_failed = true; Log("Scene: its shaders or pictures could not be made; no ambient occlusion and no temporal anti-aliasing"); }
@@ -310,7 +341,7 @@ static void Occlusion(IDirect3DDevice9* d, Pass2D& p, bool late) {
     float a[4][4] = {{hw, hh, 1 / hw, 1 / hh}, {0, 0, zn * zf, zf}, {zf - zn, 0.9f * g_cfg.aoStrength, 0, 0}, {s_fog[0], s_fog[1], s_fog[2], 0}};
     // The game's last shader reads the scene anyway: with DXVK the mod's version of it puts the occlusion on (shaders.cpp),
     // which saves a pass over the whole picture.
-    if (late) { memcpy(s_aoC, a, sizeof a); const float u[4] = {(float)s_dw / s_tw, (float)s_dh / s_th, g_cfg.aaMode == 8 ? 1.f : 0.f, 0}; memcpy(s_aoC[4], u, sizeof u); s_aoLate = true; return; }
+    if (late) { memcpy(s_aoC, a, sizeof a); const float u[4] = {(float)s_dw / s_tw, (float)s_dh / s_th, TaaOn() ? 1.f : 0.f, 0}; memcpy(s_aoC[4], u, sizeof u); s_aoLate = true; return; }
     GpuProfLabel(d, "ambient occlusion: applying");
     d->SetPixelShaderConstantF(0, a[0], 4);
     if (!g_aoShow) { d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_DESTCOLOR); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ZERO); }
@@ -377,25 +408,24 @@ void SceneAoUnbind(IDirect3DDevice9* d) {
 static void WorldDone(IDirect3DDevice9* d, bool stays) {         // stays: the world's depth is still there when the last shader runs
     if (s_worldDone) return;
     s_worldDone = true;
+    if (MsaaNow() && ((!g_cfg.ao && !g_cfg.sunbeams) || !SceneMsaaDepth(d, false) || !Ready(d) || !SceneMsaaDepth(d, true))) return;
     if (!Ready(d) || (!Temporal() && !g_cfg.ao && !g_cfg.sunbeams)) return;
     GpuProfLabel(d, "depth copy");
     Pass2D p(d);
-    if (Temporal() && g_cfg.aaMode != 8) { p.Draw(s_world, s_psCopy, s_depth, nullptr); s_worldKept = true; }
+    if (Temporal() && !TaaOn()) { p.Draw(s_world, s_psCopy, s_depth, nullptr); s_worldKept = true; }
     if (g_cfg.sunbeams && g_mainRt) Rays(d, p);
     GpuProfLabel(d, "ambient occlusion");
-    if (g_cfg.ao && g_mainRt) Occlusion(d, p, stays && g_usingDxvk && g_cfg.aaMode == 8 && !g_aoShow && ShadersLastAo());                 // (with no hands drawn, the scene picture is done with by now)
+    if (g_cfg.ao && g_mainRt) Occlusion(d, p, stays && g_usingDxvk && TaaOn() && !g_aoShow && ShadersLastAo());                 // (with no hands drawn, the scene picture is done with by now)
 }
-void SceneMotionNow(IDirect3DDevice9* d) {
+static void SceneMotionNow(IDirect3DDevice9* d) {
     if (!MotionWaits() || !Ready(d)) return;
-    IDirect3DSurface9* z = nullptr; if (FAILED(s_depth->GetSurfaceLevel(0, &z)) || !z) return;
     GpuProfLabel(d, "motion");
-    { Pass2D p(d); MotionFlush(d, z); d->SetDepthStencilSurface(nullptr); }
+    { Pass2D p(d); MotionFlush(d, s_depth, s_tw, s_th); }
     GpuProfLabel(d, "the game's hands and effects");
-    z->Release();
 }
 bool SceneClear(IDirect3DDevice9* d, DWORD flags) {
     if (g_stage != ST_WORLD || !g_mainRt || (flags & D3DCLEAR_TARGET) || !(flags & D3DCLEAR_ZBUFFER)) return false;
-    g_handsNear = g_cfg.aaMode == 8 && flags == D3DCLEAR_ZBUFFER && Ready(d);
+    g_handsNear = TaaOn() && flags == D3DCLEAR_ZBUFFER && Ready(d);
     WorldDone(d, g_handsNear);
     GpuProfLabel(d, "the game's hands and effects");
     g_stage = ST_HANDS;
@@ -413,7 +443,8 @@ void SceneCamera(IDirect3DDevice9* d, uint8_t* r, const float* pos, const float*
     const float* m = (const float*)(r + 0xa00); const float *v = (const float*)(r + 0x980), *p = (const float*)(r + 0x9c0);
     for (int a = 0; a < 4; ++a) for (int b = 0; b < 4; ++b) { g_cam.vp[a * 4 + b] = m[b * 4 + a]; g_cam.view[a * 4 + b] = v[b * 4 + a]; g_cam.proj[a * 4 + b] = p[b * 4 + a]; }
     for (int k = 0; k < 4; ++k) { g_cam.vp[k] -= jx * g_cam.vp[12 + k]; g_cam.vp[4 + k] -= jy * g_cam.vp[12 + k]; }
-    memcpy(g_cam.pos, pos, 12); g_cam.zn = fr[4]; g_cam.zf = fr[5]; g_cam.ok = true;
+    // org: what the engine takes off every place in the world (its camera's)
+    memcpy(g_cam.pos, pos, 12); for (int k = 0; k < 3; ++k) g_cam.org[k] = ((const float*)0x108f04c)[k]; g_cam.zn = fr[4]; g_cam.zf = fr[5]; g_cam.ok = true;
     memcpy(s_frus, fr, 24);
 }
 // The game's effects are on, the HUD comes next: the depth of everything for the anti-aliasing.
@@ -421,7 +452,7 @@ void SceneFinish(IDirect3DDevice9* d) {
     if (g_stage == ST_NONE || g_stage == ST_DONE) return;
     if (g_stage == ST_WORLD) WorldDone(d, false);                    // no hands were drawn
     SceneMotionNow(d);
-    if (g_cfg.aaMode == 8 && Ready(d) && (g_stage == ST_WORLD || g_handsNear)) AaCaptureDepth(s_depth, s_dw, s_dh, (float)s_dw / s_tw, (float)s_dh / s_th);
+    if (TaaOn() && Ready(d) && (g_stage == ST_WORLD || g_handsNear)) AaCaptureDepth(s_depth, s_dw, s_dh, (float)s_dw / s_tw, (float)s_dh / s_th);
     else if (Temporal() && Ready(d) && s_worldKept) {
         GpuProfLabel(d, "depth with the hands");
         Pass2D p(d);

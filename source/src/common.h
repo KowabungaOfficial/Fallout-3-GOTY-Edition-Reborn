@@ -12,11 +12,12 @@
 #include <dinput.h>
 #include <xinput.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string>
 #include <vector>
 
 #define F3R_NAME    "Fallout 3 GOTY Edition Reborn"
-#define F3R_VERSION "1.02"
+#define F3R_VERSION "1.03"
 
 // ---------------------------------------------------------------- logging
 void Log(const char* fmt, ...);
@@ -45,8 +46,10 @@ struct Settings {
     float fovWeapon   = 55.f;  // hands and weapon
     int   idleCamera  = 1;     // the camera circling the player when nothing is pressed
     int   cameraShake = 1;
-    // anti-aliasing (postfx.cpp): 0 off, 1 FXAA, 2..5 SMAA low / medium / high / ultra, 6 FXAA Ultra, 7 Temporal SMAA, 8 TAA
+    // anti-aliasing (postfx.cpp): 0 off, 1 FXAA, 2..6 FXAA Ultra, 7 Temporal SMAA, 8 TAA, 9 to 11 MSAA 2x / 4x / 8x (the engine's own)
     int   aaMode      = 8;
+    int   msaaAlpha   = 1;     // MSAA for leaves, fences, hair too (the launcher's "Transparency Multisampling")
+    int   msaaWater   = 1;     // and for the water
     int   taaSmaa     = 1;     // SMAA Ultra where TAA has no history yet
     float taaSharp    = 0.5f;
     int   aniso       = 16;
@@ -67,10 +70,10 @@ struct Settings {
     float aoStrength  = 1.f;
     int   selfShadow  = 1;     // people's shadows fall on themselves
     // the game's effects
-    int   motionBlur = 1, dof = 1, bloom = 1, sunbeams = 0, heat = 1, radialBlur = 1, colorGrade = 1, eyeAdapt = 1, fog = 1, sunGlare = 1, screenBlood = 1;
+    int   motionBlur = 1, dof = 1, bloom = 1, sunbeams = 0, heat = 1, radialBlur = 1, colorGrade = 1, eyeAdapt = 1, fog = 1, fogIndoors = 1, tint = 1, sunGlare = 1, screenBlood = 1;
     // the mod's effects
-    float shine       = 1.f;     // specular light on surfaces, 0 none
-    float highlights  = 0.f;     // 0 to 1: how much what is brighter than white is held back
+    float shine       = 0.3f;    // specular light on surfaces, 0 none
+    float highlights  = 0.3f;    // 0 to 1: how much what is brighter than white is held back
     float sharpen     = 0.f;
     int   vignetteOn  = 0, chromaOn = 0, grainOn = 0;
     float vignette    = 0.35f, chroma = 0.3f, grain = 0.25f;
@@ -87,7 +90,7 @@ struct Settings {
     int   swapAB      = 0;
     int   mapA = 0, mapB = 1, mapX = 2, mapY = 3, mapLB = 4, mapRB = 5, mapLT = 6, mapRT = 7, mapL3 = 8, mapR3 = 9;
     // the rest
-    int   skipIntro   = 1;     // the title cards at the start
+    int   skipIntro   = 0;     // the title cards at the start
     int   skipLauncher = 1;
     int   autosaveCopies = 1;  // the two autosaves before the current one are kept
     int   cursorFix   = 1;     // menus on wide screens: the cursor moves evenly in both directions
@@ -116,6 +119,7 @@ extern bool g_pictureScaled;       // the picture has another size than the wind
 int  RunDisplayMode();             // the display mode of this session (a render scale other than 100% needs a window)
 
 // ---------------------------------------------------------------- hooks
+void  HooksTogether(bool on);       // hooks made between (true) and (false) go in at (false)
 bool  IatHook(HMODULE mod, const char* dll, const char* func, void* hook, void** orig);
 void* VtableHook(void* obj, int index, void* hook);
 bool  InGameCode(void* p);       // address inside Game.exe's image
@@ -143,7 +147,7 @@ extern volatile bool g_dbgFreeze;
 extern float g_aspect;           // the picture's shape
 extern int   g_bbW, g_bbH;       // back buffer size
 extern volatile LONG g_padStyle; // buttons of the pad the game reads: 0 Xbox, 1 PlayStation, 2 Nintendo
-struct Cam { float vp[16]; float view[16]; float proj[16]; float pos[3]; float zn, zf; bool ok; };
+struct Cam { float vp[16]; float view[16]; float proj[16]; float pos[3], org[3]; float zn, zf; bool ok; };
 extern Cam g_cam;                // this frame's world camera, without TAA's offset
 bool MenuModeNow();              // a menu is up (the world stands still)
 void NativeMenuInstall();        // the pages in the game's Settings
@@ -165,11 +169,17 @@ void PostFxAaNow(IDirect3DDevice9* dev);        // the world is drawn, the HUD i
 void PostFxAaPresent(IDirect3DDevice9* dev);
 void AaCaptureDepth(IDirect3DTexture9* t, UINT w, UINT h, float u, float v);
 bool AaJitter(float* jx, float* jy);            // this frame's offset for world draws (clip space)
+int  MsaaNow();                                 // the engine's anti-aliasing of this session: 0, 2, 4 or 8
+inline bool TaaOn() { return g_cfg.aaMode == 8 && !MsaaNow(); }
 bool ShadersWorldCamera(float* vp16);           // the world camera (rows c0..c3)
 extern int g_taaRef, g_tsDbg;
 extern bool g_aaDone;
 extern volatile bool g_modDraw;  // the mod draws its own pass in the game's frame: hooks pass calls on
 void PresentReturned();
+
+// debug (remote "rec", postfx.cpp): TAA's inputs, frame by frame, with the true picture of each moment
+struct TaaRec { bool on; int x, y, w, h, frames, refs, frame, phase; float step; FILE* f; }; extern TaaRec g_rec;
+extern volatile float g_dbgStep;
 
 // ---------------------------------------------------------------- d3d
 IDirect3D9* WINAPI RealCreate9(UINT sdk);

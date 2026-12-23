@@ -1,6 +1,6 @@
 #!/bin/sh
-# Downloads the three libraries the build uses into deps/: Dear ImGui 1.91.9b (MIT), MinHook (BSD 2-clause)
-# and SDL 3.4.22 (zlib).
+# Downloads the libraries the build uses into deps/: Dear ImGui 1.91.9b (MIT), MinHook (BSD 2-clause), SDL 3.4.22 (zlib),
+# libogg 1.3.5 and libvorbis 1.3.7 (both BSD 3-clause).
 set -e
 cd "$(dirname "$0")"; mkdir -p deps; cd deps
 if [ ! -f imgui/imgui.cpp ]; then
@@ -24,4 +24,6 @@ if [ ! -f sdl3/lib/libSDL3.a ]; then
     -DSDL_RENDER=OFF -DSDL_CAMERA=OFF -DSDL_SENSOR=OFF -DSDL_DIALOG=OFF -DSDL_TRAY=OFF -DSDL_POWER=OFF
   cmake --build SDL3-$V/build && cmake --install SDL3-$V/build && rm -r SDL3-$V
 fi
+[ -f ogg/src/framing.c ] || git clone -q --branch v1.3.5 --depth 1 https://github.com/xiph/ogg.git ogg
+[ -f vorbis/lib/vorbisfile.c ] || git clone -q --branch v1.3.7 --depth 1 https://github.com/xiph/vorbis.git vorbis
 echo "deps ready"

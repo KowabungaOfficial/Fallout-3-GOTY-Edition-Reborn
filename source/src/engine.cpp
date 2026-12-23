@@ -8,7 +8,7 @@
 #include <math.h>
 #include <algorithm>
 
-volatile bool g_dbgFreeze = false;
+volatile bool g_dbgFreeze = false; volatile float g_dbgStep = 0.f;
 float g_aspect = 16.f / 9.f;
 Cam g_cam = {};
 
@@ -80,7 +80,8 @@ static void __fastcall Hk_TimerUpdate(BSTimer* t, void* e, uint32_t ms) {
         if (s_debt - c > most) c = s_debt - most; else if (s_debt - c < -most) c = s_debt + most;
         s_debt -= c; dt = period + c;
     } else { dt = std::max(dt + s_debt, 0.0005f); s_debt = 0.f; }
-    if (g_dbgFreeze) dt = 1e-5f;
+    { if (g_rec.on) dt = g_rec.phase == g_rec.refs ? g_rec.step : 1e-6f;       /* (the picture shows it a frame later) */ else if (g_dbgStep > 0.f) dt = g_dbgStep; }
+    if (g_dbgFreeze) dt = 1e-6f;
     // On Radeon cards the engine keeps the shadow map's distances in 8 bits (0xAD5C9D: D3DFMT_A8R8G8B8, for cards of 2006):
     // steps of 2.5 units in the light's direction, so shadows came off what casts them and spots appeared on lit walls.
     // They get the 32-bit kind GeForce cards have. The map is made with the first world, after this.
@@ -132,6 +133,8 @@ static void __cdecl Hk_SaveIni() {
     for (auto& o : s_own) memcpy((void*)(uintptr_t)o.at, &o.now, o.size);
 }
 static char s_none[4] = "";
+static int s_msaa = 0;
+int MsaaNow() { return s_msaa; }
 void EngineApply(bool start) {
     const Settings& s = g_cfg;
     if (start) {
@@ -139,8 +142,10 @@ void EngineApply(bool start) {
         Set(cfg::iSize_W, (int32_t)g_renderW); Set(cfg::iSize_H, (int32_t)g_renderH);
         Set(cfg::bFull_Screen, (uint8_t)(RunDisplayMode() == DM_FULLSCREEN));
         cfg::iLocation_X = 0; cfg::iLocation_Y = 0;
-        Set(cfg::iMultiSample, 0);                       // the mod's anti-aliasing needs the scene's depth, which MSAA's can not give
-        Set(cfg::iWaterMultiSamples, 0); Set(cfg::bTransparencyMultisampling, (uint8_t)0);
+        // MSAA is the engine's own; the mod's kinds of anti-aliasing need it off
+        s_msaa = s.aaMode >= 9 ? 1 << (s.aaMode - 8) : 0;
+        Set(cfg::iMultiSample, s_msaa);
+        Set(cfg::iWaterMultiSamples, s.msaaWater ? s_msaa : 0); Set(cfg::bTransparencyMultisampling, (uint8_t)(s_msaa && s.msaaAlpha));
         Set(cfg::iMaxAnisotropy, s.aniso); Set(cfg::iTexMipMapSkip, 0);
         Set(cfg::iPresentInterval, s.vsync ? 1 : 0);
         cfg::bAllow30Shaders = 1; cfg::bDoHighDynamicRange = 1; cfg::bUseBlurShader = 0;
@@ -158,7 +163,7 @@ void EngineApply(bool start) {
             if (cfg::iAudioCacheSize < 4096) cfg::iAudioCacheSize = 4096;
         }
         if (!s.mouseAccel) cfg::fForegroundMouseAccelBase = cfg::fForegroundMouseAccelTop = cfg::fForegroundMouseBase = cfg::fForegroundMouseMult = 0.f;
-        if (s.skipIntro) { for (uint32_t a : {0x1079ef4u, 0x1079f04u}) At<char*>(a + 4) = s_none;   // not sIntroMovie: the story's film at the start of a new game
+        if (s.skipIntro || GetEnvironmentVariableW(L"F3R_LOAD", nullptr, 0)) { for (uint32_t a : {0x1079ef4u, 0x1079f04u}) At<char*>(a + 4) = s_none;   // not sIntroMovie: the story's film at the start of a new game
             cfg::bPreloadIntroSequence = 0; }
     }
     // distances: the launcher's Ultra is the game's own; the engine takes more
@@ -221,9 +226,38 @@ static float* WorldFog() {
     for (int o : {0x68, 0x20, 0x0c}) { if (!p) return nullptr; p = *(uint8_t**)(p + o); }
     return p ? (float*)(p + 0x2c) : nullptr;
 }
+// Rooms have more than that: sheets of mist and wisps of smoke are objects of their own (Effects\Ambient). With "Fog
+// Indoors" off they are not drawn. The objects of the player's room: a list of references at +0xac of the cell; a reference's
+// kind is at +0x1c, its picture at +0x5c, +0x14.
+static uint8_t* RoomNow() { uint8_t *pl = At<uint8_t*>(0x107a104), *c = pl ? *(uint8_t**)(pl + 0x3c) : nullptr; return c && (c[0x24] & 1) ? c : nullptr; }
+static bool IsMist(const uint8_t* base) {
+    for (int o : {0x34, 0x40}) {                               // where the kinds of objects keep their file's name (and its length)
+        const char* n = *(const char* const*)(base + o); const uint16_t len = *(const uint16_t*)(base + o + 4);
+        if (*(const uint16_t*)(base + o + 6) != len || len < 16 || len > 90 || IsBadReadPtr(n, len + 1) || n[len] || _stricmp(n + len - 4, ".nif")) continue;
+        const char* f = strrchr(n, '\\'); f = f ? f + 1 : n;
+        for (const char* k : {"FXMist", "FXFog", "FXSmokeWisps", "FXDustSimple", "FXDustMesh"}) if (!_strnicmp(f, k, strlen(k))) return true;
+        return false;
+    }
+    return false;
+}
+static void Mist(uint8_t* room) {
+    static uint8_t* hidden = nullptr; static int wait = 0;
+    const bool off = room && !g_cfg.fogIndoors;
+    if (!off && (!hidden || hidden != room)) { hidden = nullptr; wait = 0; return; }
+    if (off && hidden == room && ++wait % 60) return;            // (now and then again: something may have been loaded since)
+    struct Ref { uint8_t* ref; Ref* next; }; int n = 0;
+    for (Ref* r = (Ref*)(room + 0xac); r && n < 20000; r = r->next, ++n) {
+        uint8_t* base = r->ref ? *(uint8_t**)(r->ref + 0x1c) : nullptr, *pic = r->ref ? *(uint8_t**)(r->ref + 0x5c) : nullptr;
+        if (!base || !pic || (base[4] != 0x20 && base[4] != 0x22) || !IsMist(base)) continue;
+        uint8_t* node = *(uint8_t**)(pic + 0x14); if (!node) continue;
+        uint32_t& flags = *(uint32_t*)(node + 0x30); flags = off ? flags | 1 : flags & ~1u;
+    }
+    hidden = off ? room : nullptr;
+}
 static void (__fastcall* o_World)(void*, void*, uint32_t, uint32_t, uint32_t);
 static void __fastcall Hk_World(void* t, void* e, uint32_t a, uint32_t b, uint32_t c) {
-    float *fog = g_cfg.fog ? nullptr : WorldFog(), was[2];
+    uint8_t* room = RoomNow(); Mist(room);
+    float *fog = (room ? g_cfg.fogIndoors : g_cfg.fog) ? nullptr : WorldFog(), was[2];
     if (fog) { was[0] = fog[0]; was[1] = fog[1]; fog[0] = 4e6f; fog[1] = 8e6f; }
     // The glow around the sun is a node of its own (TES, its sky, the sky's sun, +0x0c); off, it is not drawn at all.
     uint8_t* glow = g_cfg.sunGlare ? nullptr : At<uint8_t*>(0x107a0d8); uint32_t flags = 0;
@@ -240,10 +274,18 @@ static float __fastcall Hk_Shine(void* p) { return o_Shine(p) * std::min(1.f, st
 
 // WinMain's check whether the launcher has to run first (0x48FEE0: "is the graphics card the one in FalloutPrefs.ini").
 // It comes right after the INI files were read and before anything uses them. The launcher is not needed any more.
+// The loading picture has its own thread, which draws 20 pictures a second: it looks as if the game stutters. (120 make the loading no slower, with vsync or without: measured.)
+static void LoadingPicture() {
+    static const uint8_t add[3] = {0x83, 0xC5, 0x32};
+    wchar_t v[8] = L""; GetEnvironmentVariableW(L"F3R_LOADMS", v, 8);
+    const uint8_t ms = *v ? (uint8_t)_wtoi(v) : 8;
+    if (!memcmp((void*)0x65975b, add, 3)) WriteMem((void*)0x65975d, &ms, 1);
+}
 static uint32_t __cdecl Hk_LauncherCheck() {
     Log("The game's settings are read; the mod's go in");
     EngineApply(true);
-    EngineInstall();
+    HooksTogether(true); EngineInstall(); HooksTogether(false);
+    LoadingPicture();
     return 0;
 }
 
@@ -311,6 +353,14 @@ static bool __fastcall Hk_TaskPop(TaskQueue* q, void*, uint32_t* t) {
     InterlockedDecrement(&s_tasks);
     return true;
 }
+// The game can have 512 files open, and every plugin takes some of them: with many plugins it runs out. The file table of its
+// C runtime grows to 2048, as _setmaxstdio would do it.
+static void FileLimit() {
+    static const uint8_t make[3] = {0x6a, 0x04, 0x50}, call[5] = {0xe8, 0x99, 0x30, 0x00, 0x00}; void**& table = At<void**>(0x117a770); int& n = At<int>(0x117b780);
+    if (memcmp((void*)0xc07ade, make, 3) || memcmp((void*)0xc07ae1, call, 5) || n != 512 || !table) { Log("Files: the game's limit stays"); return; }
+    void** t = ((void** (__cdecl*)(size_t, size_t))0xc0ab7f)(2048, sizeof(void*)); if (!t) return;
+    memcpy(t, table, 512 * sizeof(void*)); table = t; n = 2048;
+}
 static void TaskQueueFix() {
     InitializeSListHead(&s_freeTasks);
     if (At<uint32_t>(0xe112a8) != 0x6e85e0 || At<uint32_t>(0xe112ac) != 0x6e9630) return;
@@ -335,7 +385,7 @@ static void __fastcall Hk_ReflectA(void* w, void*, void* cam) { if (!WaterHidden
 static void __fastcall Hk_ReflectB(void* w, void*, void* cam) { if (!WaterHidden()) ((void (__thiscall*)(void*, void*))0x497d30)(w, cam); }
 bool WaterCopyHidden();
 static void __fastcall Hk_WaterCopy(void* fx, void*, uint32_t what, void* r, void* from, void* to, uint32_t a, uint32_t b) { if (!WaterCopyHidden()) ((void (__thiscall*)(void*, uint32_t, void*, void*, void*, uint32_t, uint32_t))0xb1d860)(fx, what, r, from, to, a, b); }
-void DiagInstall(); void WindowInstall(); void InputInstall();
+void DiagInstall(); void WindowInstall(); void InputInstall(); void SoundInstall();
 static DWORD s_early = 0;
 void EngineEarly() { s_early = WriteCall(0x6ee5ba, 0x48fee0, (void*)&Hk_LauncherCheck, "Start-up"); }
 void EngineInstall() {
@@ -353,7 +403,7 @@ void EngineInstall() {
     WriteCall(0x499493, 0x497910, (void*)&Hk_ReflectA, "Water reflections"); WriteCall(0x4994b5, 0x497d30, (void*)&Hk_ReflectB, "Water reflections (simple)"); WriteCall(0xae8e81, 0xb1d860, (void*)&Hk_WaterCopy, "Water: the picture under it");
     GameCodeHook((void*)0x871ca0, (void*)&Hk_SetCamera, (void**)&o_SetCamera, "the renderer's camera");
     if (g_cfg.fixCrashes) {
-        TaskQueueFix();
+        TaskQueueFix(); FileLimit();
         GameCodeHook((void*)0xbedc80, (void*)&Hk_UiMark, (void**)&o_UiMark, "the interface's list");
         GameCodeHook((void*)0xbee1c0, (void*)&Hk_UiTurn, (void**)&o_UiTurn, "the interface's list");
         GameCodeHook((void*)0xbee3a0, (void*)&Hk_UiTree, (void**)&o_UiTree, "the interface's list");
@@ -365,7 +415,7 @@ void EngineInstall() {
     GameCodeHook((void*)0x6ecba0, (void*)&Hk_World, (void**)&o_World, "the world's picture");
     if (g_cfg.fixCrashes) WriteCall(0x6eed57, 0x61aef0, (void*)&Hk_Quit, "Quitting");
     WriteCall(0x6ed87f, 0x6192a0, (void*)&Hk_Interface, "Before the HUD");
-    DiagInstall(); WindowInstall(); InputInstall(); NativeMenuInstall(); SavesInstall();
+    DiagInstall(); WindowInstall(); InputInstall(); SoundInstall(); NativeMenuInstall(); SavesInstall();
 }
 // A line for the game's console (debug remote), run as the console itself does (0x62C78A), on the game's thread.
 bool ConsoleRun(const char* line) {
