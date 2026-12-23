@@ -80,6 +80,49 @@ static void __fastcall Hk_Land(uint8_t* p, void* e, uint32_t a1, uint32_t a2, sh
     o_Land(p, e, a1, a2, a3, a4, a5, a6, a7);
 }
 
+// ------------------------------------------------------------------ the brightness of short lights
+// Lights have a brightness of their own in the game's data (most explosions' is 2, the laser rifle's muzzle flash's 1.2, the
+// Gauss rifle's 2.4). Where the engine makes a light it uses it; then the updates of explosions, muzzle flashes and flying
+// shots write how far the light has faded (1 to 0) over it. Here the two are multiplied, as with every other light.
+bool g_dbgOldFixes = false;                                       // for tests: the fixes of 1.07 off
+static float Bright(const uint8_t* base, int at) { const uint8_t* l = base ? *(const uint8_t* const*)(base + at) : nullptr; if (!l || l[4] != 0x1e) return 1.f; const float f = *(const float*)(l + 0xb4); return f > 0.f && f < 20.f ? f : 1.f; }
+float g_lightMax[3] = {};                                         // for tests: the brightest of explosions, muzzle flashes, shots
+static void Seen(int k, float v) { if (v > g_lightMax[k]) g_lightMax[k] = v; }
+static bool NewLight() { return g_cfg.fixLight && !g_dbgOldFixes; }
+static void (__fastcall *o_BlastLight)(uint8_t*), (__fastcall *o_FlashLight)(uint8_t*), (__fastcall *o_ShotLight)(uint8_t*);
+static void __fastcall Hk_BlastLight(uint8_t* e) { o_BlastLight(e); if (uint8_t* l = *(uint8_t**)(e + 0xbc)) if (NewLight()) *(float*)(l + 0xc4) *= Bright(*(uint8_t**)(e + 0x1c), 0x80); if (uint8_t* l = *(uint8_t**)(e + 0xbc)) Seen(0, *(float*)(l + 0xc4)); }
+static void __fastcall Hk_FlashLight(uint8_t* m) { o_FlashLight(m); if (uint8_t* l = *(uint8_t**)(m + 0x10)) if (NewLight()) *(float*)(l + 0xc4) *= Bright(*(uint8_t**)(m + 0x14), 0x74); if (uint8_t* l = *(uint8_t**)(m + 0x10)) Seen(1, *(float*)(l + 0xc4)); }
+static void __fastcall Hk_ShotLight(uint8_t* p) { o_ShotLight(p); if (uint8_t* l = *(uint8_t**)(p + 0x10c)) if (NewLight() && (*(uint32_t*)(p + 0xc0) >> 5 & 1)) *(float*)(l + 0xc4) *= Bright(*(uint8_t**)(p + 0x1c), 0x70); if (uint8_t* l = *(uint8_t**)(p + 0x10c)) Seen(2, *(float*)(l + 0xc4)); }
+
+// ------------------------------------------------------------------ repairs
+// How much the worn armor protects is worked out once and kept until something about it changes. A repair did not say so: after
+// one by a trader the player was as badly protected as before, until he put something on or was hit.
+static void (__stdcall *o_Repair)(void*), (__fastcall *o_RepairPaid)(void*, void*, void*);
+static void NewRating() { uint8_t* p = At<uint8_t*>(0x107a104); if (p && !g_dbgOldFixes) ((void (__thiscall*)(void*))(*(void***)p)[0x3c0 / 4])(p); }
+static void __stdcall Hk_Repair(void* item) { o_Repair(item); NewRating(); }
+static void __fastcall Hk_RepairPaid(void* menu, void* e, void* item) { if (!item) return; o_RepairPaid(menu, e, item); NewRating(); }
+
+// ------------------------------------------------------------------ what went by frames instead of time
+// People who bump into each other are turned aside, less with every frame (0.05 each, made for 60 a second).
+static long double (__fastcall* o_Aside)(uint8_t*, void*, float, float);
+static long double __fastcall Hk_Aside(uint8_t* c, void* e, float turn, float dt) {
+    if (g_dbgOldFixes) return o_Aside(c, e, turn, dt);
+    float &by = *(float*)(c + 0x3b4), &left = *(float*)(c + 0x3b8);
+    if (left <= 0.f) { by = 0.f; return turn; }
+    const float now = by, t = std::min(left, dt); left -= dt; by -= 3.f * dt; return (long double)now * t + turn;
+}
+
+// ------------------------------------------------------------------ what is loaded first
+// Places near the player are to be loaded first. Of the distances to the east and to the north the engine takes the larger one,
+// but it compares them with their signs: what lies to the west or south could count as close by. (0x433C10, the last answer kept at 0x106CD5C)
+static int (__fastcall* o_Near)(uint8_t*, void*, uint8_t*, const float*);
+static int __fastcall Hk_Near(uint8_t* tes, void* e, uint8_t* cell, const float* at) {
+    if (g_dbgOldFixes || !cell || (cell[0x24] & 1)) return o_Near(tes, e, cell, at);
+    const int x = ((int (__thiscall*)(void*))0x4d3430)(cell), y = ((int (__thiscall*)(void*))0x4d3450)(cell);
+    const int cx = at ? (int)lrintf(at[0]) >> 12 : *(int*)(tes + 0x24), cy = at ? (int)lrintf(at[1]) >> 12 : *(int*)(tes + 0x28);
+    return std::max(abs(x - cx), abs(y - cy)) <= 1 ? 1 : 3;
+}
+
 // ------------------------------------------------------------------ saved games
 // Each shot and explosion remembers who caused it, and who saw him at that moment. For the player that list holds everyone
 // he ever met, thousands in a long game. Nothing reads it, but it is written into every saved game. For the player it stays
@@ -226,6 +269,10 @@ void FixesInstall() {
     GameCodeHook((void*)0x4fc970, (void*)&Hk_GrassRoom, (void**)&o_GrassRoom, "the room for grass"); GameCodeHook((void*)0xadd8f0, (void*)&Hk_ShadowRoom, (void**)&o_ShadowRoom, "the room for shadows");
     GameCodeHook((void*)0xafba40, (void*)&Hk_Eye, (void**)&o_Eye, "the eye of the lighting");
     GameCodeHook((void*)0xb61670, (void*)&Hk_Land, (void**)&o_Land, "the lights on the land");
+    GameCodeHook((void*)0x7bca90, (void*)&Hk_BlastLight, (void**)&o_BlastLight, "explosions' light"); GameCodeHook((void*)0x7c6d70, (void*)&Hk_FlashLight, (void**)&o_FlashLight, "muzzle flashes' light"); GameCodeHook((void*)0x7c91f0, (void*)&Hk_ShotLight, (void**)&o_ShotLight, "shots' light");
+    if (g_cfg.fixData) { GameCodeHook((void*)0x6720c0, (void*)&Hk_Repair, (void**)&o_Repair, "repairs"); GameCodeHook((void*)0x6739e0, (void*)&Hk_RepairPaid, (void**)&o_RepairPaid, "repairs by a trader"); }
+     GameCodeHook((void*)0x8e8970, (void*)&Hk_Aside, (void**)&o_Aside, "people turning aside");
+    GameCodeHook((void*)0x433c10, (void*)&Hk_Near, (void**)&o_Near, "what is loaded first");
     GameCodeHook((void*)0x5a1e00, (void*)&Hk_CauseNew, (void**)&o_CauseNew, "who caused a shot"); GameCodeHook((void*)0x5a1cc0, (void*)&Hk_CauseLoaded, (void**)&o_CauseLoaded, "who caused a shot (loading)");
     if (g_cfg.fixCrashes) GameCodeHook((void*)0x573170, (void*)&Hk_InWater, (void**)&o_InWater, "who is in the water");
     if (g_cfg.fixCrashes) GameCodeHook((void*)0xaab350, (void*)&Hk_Part, (void**)&o_Part, "the search for parts");

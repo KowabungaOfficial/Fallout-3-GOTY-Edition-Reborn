@@ -1,4 +1,4 @@
-Fallout 3 GOTY Edition Reborn 1.06
+Fallout 3 GOTY Edition Reborn 1.07
 ==================================
 
 Modern PC fixes and options for Fallout 3 (GOG, Game of the Year Edition,
@@ -137,7 +137,12 @@ Fixes
     walls and people's shadows agree with it now
   - The shine on the weapon in your hands was worked out for an eye far away
   - The Pip-Boy's light left the ground dark where three other lights were
-    near. (Effects page, Lighting Fixes, turns these three off)
+    near
+  - The light that explosions, muzzle flashes and shots throw on their
+    surroundings has the strength the game's data gives it. The engine left
+    that number out: the light of most explosions was half as strong. (A small
+    difference, the game's own flash covers most of it.)
+    (Effects page, Lighting Fixes, turns these four off)
   - Each shot of yours took a list of everyone who had seen you into the saved
     game. The lists stay empty, and old saves lose theirs when they are loaded
   - Mistakes in the game's data, put right in memory: BB Gun, Rolling Pin,
@@ -145,10 +150,18 @@ Fixes
     though they have damage for one; Grape, Berry and Orange Mentats never
     made addicted; the Nuka-Grenade's fire, the turrets' lasers and The
     Shocker did damage of the wrong kind
-  - Quests, conversations, scripts, perks, items and places: 4,271 records of
+  - Quests, conversations, scripts, perks, items and places: 4,273 records of
     the game and its add-ons are put right while the game reads them. The list
     is in FIXES.txt. No cut content comes back. fixData=0 in
     Fallout3Reborn.ini turns it off
+  - Armor that is repaired while you wear it, by yourself or by a trader,
+    protects better at once. The number stayed as it was until you took the
+    armor off and put it on again
+  - The land and the places near you are loaded before the ones further away.
+    What lies to the west or south could be taken for close by
+  - People who are in each other's way turn aside equally fast at every frame
+    rate. The engine counted frames
+  - Turning vibration off while a controller vibrates stops it at once
   - With V-Sync two finished pictures wait instead of one (triple buffering)
   - Crashes: the engine's queue for work of its other threads could run over;
     the interface's lists were changed by two threads at once; resetting the
@@ -159,7 +172,10 @@ Fixes
     it slept for 49 days, and the game waited for it. The mistake is the
     game's; the mod's exact clock made it more likely up to version 1.05.
     That thread is written anew, and it takes turns with the rest of the game
-    when it draws (seen in tests: one crash and one freeze in some 900 loads)
+    when it draws (seen in tests: one crash and one freeze in some 900 loads).
+    The cause of the crash is known now: the loading picture and the game draw
+    into the same place in memory, and one could put it away under the other's
+    hands. Since version 1.06 they can not any more
   - A guard against a crash seen once in tests, when somebody changed his
     weapon while his place was left behind
   - Versions 1.01 to 1.03 crashed one or two loads after Grass Density was

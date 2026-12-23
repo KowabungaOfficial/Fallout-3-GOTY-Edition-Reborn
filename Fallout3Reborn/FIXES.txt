@@ -1,8 +1,8 @@
-Fallout 3 GOTY Edition Reborn 1.06: fixes in the game's data
+Fallout 3 GOTY Edition Reborn 1.07: fixes in the game's data
 =============================================================
 
 Mistakes in the quests, conversations, scripts, perks, items and places of
-Fallout 3 and its five add-ons, put right while the game reads its files. 4271
+Fallout 3 and its five add-ons, put right while the game reads its files. 4273
 records are changed, in memory only: no plugin, no file is touched, and a
 record that another mod brings its own version of is left to that mod.
 fixData=0 in Fallout3Reborn.ini turns all of it off.
@@ -41,6 +41,10 @@ Quests
     dead
   - The alien recharge station (Mothership Zeta) remembers which weapon the
     player held, also for the Atomizer, the Disintegrator and the Drone Cannon
+  - The ants of one chance meeting in the wasteland grow at the same speed at
+    every frame rate; their script made them bigger by a fixed bit each frame
+  - Places on Mothership Zeta that give the player away do so every 0.8
+    seconds, whatever the frame rate; their script counted frames
 
 Dialogue
 --------

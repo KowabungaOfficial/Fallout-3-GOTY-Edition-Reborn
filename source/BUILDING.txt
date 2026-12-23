@@ -119,6 +119,14 @@ fixes.cpp       bugs of the engine itself, and the things of the add-ons that
                 (0xAFBA40).
   Light on land 0xB61670 takes the first three lights of a piece of land. One
                 close to the player changes places with the third.
+  Short lights  the lights of explosions (0x7BCA90), muzzle flashes
+                (0x7C6D70) and shots (0x7C91F0) get radius and color from
+                their record, not its brightness (+0xB4).
+  Repairs       after 0x6720C0 (by oneself) and 0x6739E0 (by a trader) the
+                player's armor rating is worked out again.
+  Turning aside 0x8E8970 took 0.05 off a frame; it is 3 a second now.
+  Loading order 0x433C10 says how far a cell is away. It took the larger of
+                two differences with their signs.
   Saves         0x5A1E00 notes for each shot who caused it and who had seen
                 him; 0x5A1CC0 completes such notes from a saved game.
   Room for grass, for shadows  0x4FC970 and 0xADD8F0 make room once, for the
@@ -223,6 +231,12 @@ graphics card's time for each pass (gpu), the processor's for each function
 (samp), the textures (texaudit), the draws of one frame (draws), which answer
 somebody gives (talk, ask), whether a perk counts (perk), what the console says
 (tell), how many data fixes were applied (records), the list of saves (saves),
-where a creature goes (mark, follow) and how the loading picture gets on
-(turns). If the main thread hangs for 25 seconds, the log gets the stacks of
-all threads and the game ends.
+where a creature goes (mark, follow), how bright the last lights of explosions
+and shots were (lights), who is near and how big (actors) and how the loading
+picture gets on (turns). oldfix 1 switches the engine fixes of version 1.07 off
+to compare. probe.cpp counts how often a function of the game is called (count,
+counts), writes the calls with their arguments into a file (notes) and plays at
+random (fuzz: seconds, seed, pip or world or menu). F3R_SLOWPIC=10 in the
+environment holds each loading picture open for 10 ms, which brings out what
+turns.cpp is for; F3R_NOTURNS=1 leaves its lock out. If the main thread hangs
+for 25 seconds, the log gets the stacks of all threads and the game ends.

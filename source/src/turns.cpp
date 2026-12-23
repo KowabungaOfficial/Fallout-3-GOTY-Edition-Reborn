@@ -104,6 +104,9 @@ static uint8_t __fastcall Hk_BeginFrame(uint8_t* r) {
     if (InterlockedIncrement(&s_failed) <= 20) Log("A frame did not begin (thread %lu, the main one %lu, loading picture %ld, frame %d): device %08lx (lost before: %d), open scene %08lx, now %d", GetCurrentThreadId(), s_main, s_picture, *(int*)(r + 0x200), lost, r[0x6fc], end, now);
     return now;
 }
+// For tests (F3R_SLOWPIC=ms): a loading picture takes longer between its beginning and its end, so the main thread is sure to come in between.
+static int s_slow = 0; static void (__fastcall* o_DrawInterface)(void*, void*, void*, int); static LONG s_noTarget;
+static void __fastcall Hk_DrawInterface(void* m, void* e, void* c, int b) { o_DrawInterface(m, e, c, b); if (s_picture && GetCurrentThreadId() == s_drawer) Sleep(s_slow); }
 // Should the target be gone all the same when the interface has been drawn, the game asks nothing for its size (0x627180).
 // It gets something that has the window's.
 struct NoTarget { const void* const* table; };
@@ -112,14 +115,14 @@ static uint32_t __fastcall NoHeight(void*, void*, int) { RECT c = {}; GetClientR
 static const void* s_noTable[0x94 / 4]; static NoTarget s_no = {s_noTable};
 static void* __fastcall TargetNow(uint8_t* r) {
     if (void* t = *(void**)(r + 0x888)) return t;
-    static LONG n; if (InterlockedIncrement(&n) <= 10) Log("The interface was drawn without a target (thread %lu, the main one %lu, frame %d)", GetCurrentThreadId(), s_main, *(int*)(r + 0x200));
+    if (InterlockedIncrement(&s_noTarget) <= 10) Log("The interface was drawn without a target (thread %lu, the main one %lu, frame %d)", GetCurrentThreadId(), s_main, *(int*)(r + 0x200));
     return &s_no;
 }
 // for the mod's own hook on the scene (0x6ECBA0)
 void TurnBegin() { if (s_picture && GetCurrentThreadId() != s_drawer) InterlockedIncrement(&s_scene); if (!s_off) EnterCriticalSection(&s_turn); }
 void TurnEnd() { if (!s_off) LeaveCriticalSection(&s_turn); }
 void TurnsReport(FILE* f) {
-    char b[600]; size_t n = snprintf(b, sizeof b, "loading pictures drawn: %ld, left out: %ld; frames that did not begin: %ld; others drew at the same time:", s_drawn, s_left, s_failed);
+    char b[600]; size_t n = snprintf(b, sizeof b, "loading pictures drawn: %ld, left out: %ld; frames that did not begin: %ld; no target at the end: %ld; others drew at the same time:", s_drawn, s_left, s_failed, s_noTarget);
     for (auto& e : s_f) if (e.met && n < 500) n += snprintf(b + n, sizeof b - n, " %s %ld", e.what, e.met); if (s_scene) snprintf(b + n, sizeof b - n, " the scene %ld", s_scene);
     if (f) fprintf(f, "%s\n", b); else Log("%s", b);
 }
@@ -130,6 +133,7 @@ void TurnsInstall() {
     GameCodeHook((void*)0x657fc0, (void*)&Hk_Picture, (void**)&o_Picture, "the loading picture"); if (!o_Picture) return;
     *v = 0; GetEnvironmentVariableW(L"F3R_LOADMS", v, 8); if (_wtoi(v) > 0) s_ms = _wtoi(v);
     *v = 0; GetEnvironmentVariableW(L"F3R_FAILFRAME", v, 8); s_failEach = _wtoi(v);
+    *v = 0; GetEnvironmentVariableW(L"F3R_SLOWPIC", v, 8); s_slow = _wtoi(v); if (s_slow > 0) GameCodeHook((void*)0x6268d0, (void*)&Hk_DrawInterface, (void**)&o_DrawInterface, "the interface (test)");
     InitializeCriticalSection(&s_state); s_stopped = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!s_off && s_stopped && GameCodeHook((void*)0x6596b0, (void*)&Hk_Thread, (void**)&o_Thread, "the loading picture's thread")) GameCodeHook((void*)0x657ab0, (void*)&Hk_Stop, (void**)&o_Stop, "stopping the loading picture");
     GameCodeHook((void*)0x879e30, (void*)&Hk_BeginFrame, (void**)&o_BeginFrame, "the beginning of a frame");

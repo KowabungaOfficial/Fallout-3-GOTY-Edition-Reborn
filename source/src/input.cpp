@@ -690,4 +690,8 @@ void InputInstall() {
     WriteCall(0x6276f8, 0x619700, (void*)&Hk_PadMessage, "The controller message");
 }
 // Once per frame from Present.
-void InputFrame() { LoadOwnXInput(); SdlFrame(); }
+void InputFrame() {
+    LoadOwnXInput(); SdlFrame();
+    // the game's own switch for vibration (bGamePadRumble): turned off, it sends nothing any more, not even the end of what runs
+    static bool was = false; const bool on = *(uint8_t*)0x107baf4 != 0; if (was && !on) { XINPUT_VIBRATION z = {}; My_XInputSetState(0, &z); Log("Vibration off: the motors are stopped"); } was = on;
+}

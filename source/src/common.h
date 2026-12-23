@@ -17,7 +17,7 @@
 #include <vector>
 
 #define F3R_NAME    "Fallout 3 GOTY Edition Reborn"
-#define F3R_VERSION "1.06"
+#define F3R_VERSION "1.07"
 
 // ---------------------------------------------------------------- logging
 void Log(const char* fmt, ...);

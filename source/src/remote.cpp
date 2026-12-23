@@ -176,10 +176,14 @@ struct KeyEv { int dik; int dx, dy, btn; DWORD ms; };
 static uint8_t s_keys[256]; static int s_mx = 0, s_my = 0, s_mb = 0, s_mz = 0;
 void RemoteKeys(uint8_t* keys) { for (int i = 0; i < 256; ++i) if (s_keys[i]) keys[i] = 0x80; }
 void RemoteMouse(LONG* x, LONG* y, LONG* z, BYTE* b) { *x += InterlockedExchange((LONG*)&s_mx, 0); *y += InterlockedExchange((LONG*)&s_my, 0); *z += InterlockedExchange((LONG*)&s_mz, 0); if (s_mb & 1) b[0] = 0x80; if (s_mb & 2) b[1] = 0x80; }
+void RemoteKeySet(int dik, bool on) { s_keys[dik & 255] = on; }
+void RemoteMouseAdd(int x, int y, int z) { s_mx += x; s_my += y; s_mz += z; }
+void RemoteButton(int b) { s_mb = b; }
+void ProbeCommand(FILE* f, const std::string& c, std::istringstream& is); void Fuzz(FILE* f, int sec, uint32_t seed, const std::string& kind);
 static int Dik(const std::string& k) {
     static const struct { const char* n; int d; } t[] = {{"esc", 1}, {"1", 2}, {"2", 3}, {"3", 4}, {"4", 5}, {"5", 6}, {"6", 7}, {"7", 8}, {"8", 9}, {"9", 10}, {"0", 11}, {"tab", 15}, {"q", 16}, {"w", 17}, {"e", 18}, {"r", 19}, {"t", 20},
         {"y", 21}, {"u", 22}, {"i", 23}, {"o", 24}, {"p", 25}, {"enter", 28}, {"ctrl", 29}, {"a", 30}, {"s", 31}, {"d", 32}, {"f", 33}, {"g", 34}, {"h", 35}, {"j", 36}, {"k", 37}, {"l", 38}, {"tilde", 41}, {"shift", 42}, {"z", 44}, {"x", 45},
-        {"c", 46}, {"v", 47}, {"b", 48}, {"n", 49}, {"m", 50}, {"space", 57}, {"f5", 63}, {"f9", 67}, {"up", 200}, {"left", 203}, {"right", 205}, {"down", 208}, {"back", 14}};
+        {"c", 46}, {"v", 47}, {"b", 48}, {"n", 49}, {"m", 50}, {"space", 57}, {"f1", 59}, {"f2", 60}, {"f3", 61}, {"x", 45}, {"f5", 63}, {"f9", 67}, {"up", 200}, {"left", 203}, {"right", 205}, {"down", 208}, {"back", 14}};
     for (auto& e : t) if (k == e.n) return e.d;
     return 0;
 }
@@ -199,6 +203,9 @@ static void ConsoleSay(const std::string& l) {      // what the console would sh
 static std::string AskGame(const std::string& q) {
     if (q.compare(0, 4, "tell") == 0) { ConsoleSay(q.substr(5)); return "\n" + s_heard; }
     std::istringstream is(q); std::string c, a, b, d, e; is >> c >> a >> b >> d >> e; char t[200]; std::string r;
+    if (c == "mclick") {         // mclick <menu's class, hexadecimal> <button>
+        uint8_t* m = ((uint8_t* (__cdecl*)(uint32_t))0xbeaf00)(strtoul(a.c_str(), nullptr, 16)); if (m) m = ((uint8_t* (__thiscall*)(void*))0xbeab90)(m); if (!m) return "no such menu";
+        ((void (__thiscall*)(void*, int, void*))(*(void***)m)[3])(m, atoi(b.c_str()), nullptr); return "pressed"; }
     auto form = [](const std::string& x) { return x.empty() ? (uint8_t*)nullptr : ((uint8_t* (__cdecl*)(uint32_t))0x455190)(strtoul(x.c_str(), nullptr, 16)); };
     uint8_t *A = form(a), *B = form(b), *D = form(d.empty() ? "14" : d); if (!A || !B || !D) return "no such thing: " + std::string(!A ? a : !B ? b : d);
     if (c == "talk") {
@@ -297,7 +304,7 @@ static void Run(FILE* f, const std::string& line) {
         fprintf(f, ok ? "updated\n" : "update failed %lu\n", GetLastError());
         if (ok) { fflush(f); RestartGame(); }
     }
-    else if (c == "talk" || c == "ask" || c == "perk" || c == "tell") { s_answered = false; EnterCriticalSection(&s_cs); s_console.push_back("@" + line); LeaveCriticalSection(&s_cs); for (int i = 0; i < 300 && !s_answered; ++i) Sleep(10); fprintf(f, "  %s\n", s_answered ? s_answer.c_str() : "no answer"); }
+    else if (c == "talk" || c == "ask" || c == "perk" || c == "tell" || c == "mclick") { s_answered = false; EnterCriticalSection(&s_cs); s_console.push_back("@" + line); LeaveCriticalSection(&s_cs); for (int i = 0; i < 300 && !s_answered; ++i) Sleep(10); fprintf(f, "  %s\n", s_answered ? s_answer.c_str() : "no answer"); }
     else if (c == "restart") RestartGame();
     else if (c == "fixes") { void FixesReport(FILE*); FixesReport(f); }
     else if (c == "oldzlib") { extern int g_oldZlib; is >> g_oldZlib; }
@@ -364,6 +371,14 @@ static void Run(FILE* f, const std::string& line) {
     else if (c == "looks") { int v = 1; is >> v; SettingsLook(v); PatchesUpdate(); fprintf(f, "look now %d\n", SettingsLookNow()); }
     else if (c == "shot") { std::string n; is >> n; snprintf(g_shotName, sizeof(g_shotName), "%s", n.c_str()); Shot(f, 1); }
     else if (c == "crop") { std::string n; is >> n >> g_crop[0] >> g_crop[1] >> g_crop[2] >> g_crop[3]; snprintf(g_shotName, sizeof(g_shotName), "%s", n.c_str()); Shot(f, 2); }
+    else if (c == "oldfix") { extern bool g_dbgOldFixes; int on = 1; is >> on; g_dbgOldFixes = on != 0; }
+    else if (c == "lights") { extern float g_lightMax[3]; fprintf(f, "brightest since the last time: explosions %.2f, muzzle flashes %.2f, shots %.2f\n", g_lightMax[0], g_lightMax[1], g_lightMax[2]); memset(g_lightMax, 0, sizeof g_lightMax); }
+    else if (c == "actors") {    // actors [base]: who is near: reference, base, place, size, state of life
+        std::string b; is >> b; const uint32_t want = strtoul(b.c_str(), nullptr, 16); uint8_t* const* a = *(uint8_t* const* const*)0x107c0a8; const uint32_t n = *(uint32_t*)0x107c0c4;
+        for (uint32_t i = 0; a && i < n && i < 500; ++i) { const uint8_t* r = a[i]; uint32_t vt; if (!r || !ReadMem((uint32_t)(uintptr_t)r, &vt, 4)) continue; const uint8_t* base = *(const uint8_t* const*)(r + 0x1c); if (!base) continue;
+            const uint32_t id = *(const uint32_t*)(base + 0xc); if (want && (id & 0xffffff) != want && id != want) continue; const float* p = (const float*)(r + 0x2c);
+            fprintf(f, "  %08X base %08X at %.0f %.0f %.0f size %.4f life %d\n", *(const uint32_t*)(r + 0xc), id, p[0], p[1], p[2], (double)((long double (__thiscall*)(const void*))0x4e6d80)(r), *(const int*)(r + 0xfc)); }
+    }
     else if (c == "oldjump") { int on = 1; is >> on; g_dbgOldJump = on != 0; }
     else if (c == "freeze") { int on = 1; is >> on; g_dbgFreeze = on != 0; }
     else if (c == "stack") DumpStacks(f, 0, 400);
@@ -477,6 +492,8 @@ static void Run(FILE* f, const std::string& line) {
         BITMAPFILEHEADER fh = {0x4d42, (DWORD)(54 + o.size()), 0, 0, 54}; BITMAPINFOHEADER ih = {40, w * cols, h * rows, 1, 24, 0, (DWORD)o.size(), 0, 0, 0, 0};
         if (FILE* q = _wfopen((g_modDir + L"sheet_" + std::wstring(n.begin(), n.end()) + std::to_wstring(a) + L".bmp").c_str(), L"wb")) { fwrite(&fh, 1, 14, q); fwrite(&ih, 1, 40, q); fwrite(o.data(), 1, o.size(), q); fclose(q); fprintf(f, "%d pictures\n", b - a + 1); }
     }
+    else if (c == "count" || c == "counts" || c == "notes") ProbeCommand(f, c, is);
+    else if (c == "fuzz") { int n = 30; uint32_t seed = 1; std::string k = "pip"; is >> n >> seed >> k; Fuzz(f, n, seed, k); }
     else if (c == "turns") TurnsReport(f);      // how often the loading picture and the main thread met
     else if (c == "threads") { int ms = 3000; is >> ms; Threads(f, ms); }
     else if (c == "samp") { int ms = 3000; DWORD id = 0; std::string n = "samp.bin"; is >> ms >> id >> n; Samples(f, ms, id, n); }
