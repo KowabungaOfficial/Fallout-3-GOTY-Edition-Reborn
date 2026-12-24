@@ -179,11 +179,17 @@ Fixes
   - Alt is a key like any other in the game: with a letter it made Windows
     beep, with the space bar it opened the window's menu and the game stood
     still
-  - A rare crash while a place loads (once in more than a thousand loads):
-    something in the engine writes to a piece of memory it has already given
-    back, and the next part that asked for memory brought the game down. Who
-    does it is not found yet, but the damage is noticed now, that memory is
-    left alone, and the game goes on
+  - A rare crash while a place loads (once in more than a thousand loads). A
+    second thread keeps the HUD going, and the first one should wait for it
+    before it touches the HUD itself. With the two threads this mod sets
+    (against the crashes on processors with many cores), that wait did nothing
+    from soon after the start on. Now and then both threw the same fade of a
+    text away, so its memory was given back twice, and the next part that
+    asked for memory brought the game down. The wait works now, and the fades
+    can only be changed by one at a time. Should anything else ever damage
+    that memory, it is noticed, the memory is left alone, and the game goes on
+  - Moving yourself far away with the console (player.setpos) could crash the
+    game a moment later: it treated you like somebody far away for a frame
   - Blood that sprays from a lost limb falls in drops along its way, one a
     frame. At 240 FPS they all fell within 0.02 seconds, on one spot; it takes
     0.1 to 0.4 seconds now at every rate, as at 60 FPS

@@ -1,14 +1,15 @@
 // The engine keeps small pieces of memory (8 to 512 bytes) in pools, one for each size, and the free ones of a pool in a chain
-// whose links are written into the pieces themselves (MemoryPool, 0x86D7D0 and 0x86D930). Somebody who still writes to a piece
-// that he has given back breaks the chain, and the next one who asks for memory of that size brings the game down, a long way
-// from the mistake (seen once in more than a thousand loads, while a tree was made: the link was 1).
-// Here each link is looked at before it is followed. If it leads out of the pool, the rest of the chain is given up: the pool
-// takes fresh memory instead, and the game goes on.
+// whose links are written into the pieces themselves (MemoryPool, 0x86D7D0 and 0x86D930). When a piece is given back twice, or
+// somebody still writes to one that he has given back, the chain is broken, and the next one who asks for memory of that size
+// brings the game down, a long way from the mistake. (sync.cpp is about the one that was found.)
+// Here each link is looked at before it is followed. If it leads out of the pool, or the first piece has one before it, the rest of
+// the chain is given up: the pool takes fresh memory instead, and the game goes on.
 #include "common.h"
-static volatile LONG s_broken = 0;
+static volatile LONG s_broken = 0; void TrackStory(const uint8_t* pool, const uint8_t* p);      // guard.cpp, for tests
 extern "C" __attribute__((used)) void __cdecl PoolBroken(uint32_t* pool, const uint32_t* piece) {      // the pool is locked
     const LONG n = InterlockedIncrement(&s_broken); const uint32_t size = pool[16];
     if (n <= 20) { char t[200] = ""; int k = 0; for (uint32_t i = 0; i < size / 4 && i < 12; ++i) k += snprintf(t + k, sizeof t - k, " %08X", piece[i]); Log("Memory: a broken link among the free pieces of %u bytes (%u of them given up), thread %lu, at %p:%s", size, pool[21], GetCurrentThreadId(), piece, t); }
+    if (g_cfg.dbgRemote && n <= 20) { TrackStory((const uint8_t*)pool, (const uint8_t*)piece); }
     pool[2] = 0; pool[21] = 0;                                           // no free pieces: the pool takes a new page
 }
 // at 0x86D8CE, in Allocate: esi the pool, ebx its lock; the first free piece and the link to the next one
@@ -16,6 +17,7 @@ extern "C" { __attribute__((used)) uint32_t g_poolGo[3] = {0x86d8d7, 0x86d90d, 0
 extern "C" __attribute__((naked)) void PoolStub() {
     __asm__ volatile(
         "mov 8(%esi), %eax\n\t xor %edi, %edi\n\t test %eax, %eax\n\t je 1f\n\t"
+        "cmpl $0, (%eax)\n\t jne 3f\n\t"                  // the first one has none before it
         "mov 4(%eax), %ecx\n\t test %ecx, %ecx\n\t je 2f\n\t"
         "test $3, %cl\n\t jne 3f\n\t"
         "mov %ecx, %edx\n\t sub 4(%esi), %edx\n\t cmp 0x50(%esi), %edx\n\t jae 3f\n\t"

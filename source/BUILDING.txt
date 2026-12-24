@@ -115,6 +115,8 @@ fixes.cpp       bugs of the engine itself, and the things of the add-ons that
                 them in its file, so they are added in memory.
   Sunlight      0x580876 turns the sun's x round for its light, but not y. The
                 operand points at a value of the mod's that is.
+  Who is near   0x6FB550 keeps people far away with less about them. It did so
+                with the player, too, when his cell went while he stood in it.
   Weapon's shine  the hands are drawn near the middle of the world; the engine
                 moves the lights along (0x116EFB8 +0x1E4), but not the eye
                 (0xAFBA40).
@@ -240,10 +242,22 @@ clock.cpp       time that is added up in floats: the calendar (0x6E28B0:
 pool.cpp        the engine's pools for small pieces of memory (0x86D7D0): the
                 links between free pieces are looked at before they are
                 followed. A broken one was seen once in some 1500 loads, in
-                BSTreeModel::CreateArt; who breaks it is not known. uaf in
-                probe.cpp looks for writes to memory given back (none in 2.4
-                million pieces of 28 bytes and 10 million of all sizes),
-                poolbreak <size> <link> breaks a link on purpose.
+                BSTreeModel::CreateArt, which only had the bad luck to ask
+                next; sync.cpp is about who broke it. poolbreak <size> <link>
+                breaks a link on purpose.
+sync.cpp        the HUD's two threads. With iNumHWThreads=2 the second thread
+                (0x724550) says once a frame that the HUD is done (semaphore
+                0x107AFD0), and the main thread takes that away while it waits
+                (0x6253C0). When the second thread had finished everything
+                first, it did not wait and the signal stayed, so every wait
+                after that was over at once. The rest is taken away before the
+                thread starts now (0x724350). And the list of the menus' fades
+                (0x11796A8, pieces of 28 bytes) gets the lock of the menus'
+                values (0x1179690): the loading picture's thread goes through
+                it as well. "sync 0 10" switches both off and lets whoever
+                looks for fades that are over take 10 ms for each: memory is
+                given back twice within a few places. "sync 3 10" is the same
+                with the fix.
 turns.cpp       the loading picture is drawn by a thread of its own (0x6596B0).
                 It is written anew here, with how it is stopped (0x657AB0): the
                 game's could sleep for 49 days, and the main thread with it.
@@ -284,3 +298,11 @@ seconds, seed, pip or world or menu). F3R_SLOWPIC=10 in the environment holds
 each loading picture open for 10 ms, which brings out what turns.cpp is for;
 F3R_NOTURNS=1 leaves its lock out. If the main thread hangs for 25 seconds, the
 log gets the stacks of all threads and the game ends.
+For damaged memory: refs [microseconds] (refs.cpp) watches every count of owners
+and every small piece of memory, reports what is given back twice or counted
+after that with everybody's way there, and lets the threads dawdle at random;
+guard <size> gives each piece of one size a page of its own that is closed when
+it is given back, track remembers who had a piece last (guard.cpp); heap checks
+the blocks of the engine's heaps once a frame, and after a crash says whose
+memory the registers pointed to (heap.cpp); uaf (probe.cpp) keeps pieces back
+and looks whether somebody still writes to them.

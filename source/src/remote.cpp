@@ -235,7 +235,7 @@ static void TurnTick() {       // debug: the player turns (degrees a second) and
     extern float g_dt; uint8_t* p = *(uint8_t**)0x107a104; if (!p || (s_turnZ == 0 && s_turnX == 0 && s_walk == 0)) return;
     float* r = (float*)(p + 0x20); r[2] += s_turnZ * 0.01745329f * g_dt; r[0] += s_turnX * 0.01745329f * g_dt;
 }
-void RemoteGameTick() {
+void RemoteGameTick() { { void HeapTick(), PlayerTick(); HeapTick(); PlayerTick(); }
     TurnTick();
     if (!s_csOk) return;
     EnterCriticalSection(&s_cs); std::string l; if (!s_console.empty()) { l = s_console.front(); s_console.pop_front(); } LeaveCriticalSection(&s_cs);
@@ -520,6 +520,13 @@ static void Run(FILE* f, const std::string& line) {
     else if (c == "play") PlayReport(f);
     else if (c == "fonts") { extern bool g_fontShow; int on = 1; is >> on; g_fontShow = on != 0; void FontReport(FILE*); if (on) FontReport(f); }
     else if (c == "fuzz") { int n = 30; uint32_t seed = 1; std::string k = "pip"; is >> n >> seed >> k; Fuzz(f, n, seed, k); }
+    else if (c == "guard") { void GuardCommand(FILE*, uint32_t, uint32_t); uint32_t size = 0, mb = 1000; is >> std::hex >> size >> std::dec >> mb; GuardCommand(f, size, mb); }      // guard <size, hexadecimal> [MB of address space]; guard: what was found
+    else if (c == "refs") { void RefsCommand(FILE*, int); int d = -1; is >> d; RefsCommand(f, d); }       // refs [delay in microseconds]: who counts what the engine shares; refs: what was found
+    else if (c == "sync") { void SyncCommand(FILE*, int, int); int on = -1, slow = -1; is >> on >> slow; if (!is && slow != -1) slow = -1; SyncCommand(f, on, slow); }      // sync [bits] [milliseconds]: threads that take turns, see sync.cpp
+    else if (c == "heap") { void HeapCommand(FILE*, int); int n = -1; is >> n; HeapCommand(f, n); }      // heap [walk through at each so-manieth piece of memory taken]: is the engine's heap in order
+    else if (c == "plwatch") { void PlayerWatch(FILE*); PlayerWatch(f); }      // plwatch: who exchanges the player's process
+    else if (c == "track") { void TrackCommand(FILE*); TrackCommand(f); }
+    else if (c == "exit") TerminateProcess(GetCurrentProcess(), 0);
     else if (c == "poolbreak") { void PoolBreak(FILE*, uint32_t, uint32_t); uint32_t size = 0x1c, link = 0; is >> std::hex >> size >> link >> std::dec; PoolBreak(f, size, link); }      // poolbreak <size> <link>, hexadecimal
     else if (c == "turns") TurnsReport(f);      // how often the loading picture and the main thread met
     else if (c == "threads") { int ms = 3000; is >> ms; Threads(f, ms); }

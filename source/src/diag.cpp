@@ -13,6 +13,7 @@ static void DescribeAddress(void* a, char* out, size_t n) {
     } else snprintf(out, n, "%p", a);
 }
 
+void (*g_crashMore)(const CONTEXT*) = nullptr;       // for tests (heap.cpp): whose memory it was
 static LONG CALLBACK VectoredHandler(EXCEPTION_POINTERS* ep) {
     DWORD code = ep->ExceptionRecord->ExceptionCode;
     // only real faults; ignore C++ exceptions, debugger messages and thread naming
@@ -39,7 +40,7 @@ static LONG CALLBACK VectoredHandler(EXCEPTION_POINTERS* ep) {
         char w[300]; DescribeAddress((void*)(uintptr_t)v, w, sizeof(w)); if (!strncmp(w, "Fallout3.exe+", 13)) snprintf(w, sizeof w, "%06X", v);
         len += snprintf(line + len, sizeof line - len, " %s", w); ++shown; if (len > sizeof line - 80) break;
     }
-    Log("    stack:%s", line);
+    Log("    stack:%s", line); if (g_crashMore) g_crashMore(c);
     return EXCEPTION_CONTINUE_SEARCH;
 }
 

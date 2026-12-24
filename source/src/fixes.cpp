@@ -182,6 +182,16 @@ static uint8_t* __cdecl Hk_Part(uint8_t* thing, const char* name, char deep) {
     return o_Part(thing, name, deep);
 }
 
+// People far from the player are kept with less about them than those near (Actor::ChangeProcessLevel, 0x6FB550), by whether the
+// cell they stand in is loaded. That was asked about the player too: when he is moved several cells at once (player.setpos), his old
+// cell goes while he still stands in it. He was kept like somebody far away then, and the rest of the game, which knows that he never
+// is, took what lies behind his shortened data for lists, and gave back memory that belonged to others (a crash within a frame or two).
+static uint32_t (__fastcall* o_Level)(uint8_t*); static int s_far = 0;
+static uint32_t __fastcall Hk_Level(uint8_t* who) {
+    if (who && who == At<uint8_t*>(0x107a104)) { if (const uint8_t* p = *(uint8_t**)(who + 0x60)) if (!*(int*)(p + 0x28)) { const int to = ((int (__thiscall*)(void*))0x766d80)(who); if (to && !s_far++) Log("The player stays with the people near him (the engine wanted level %d)", to); return 1; } }
+    return o_Level(who);
+}
+
 // ------------------------------------------------------------------ values in the game's data
 // Each was found wrong in Fallout3.esm against its own kind; only the wrong value is replaced, so what another mod has
 // changed stays as that mod wants it. Weapons: damage type +0x16C (52 fire, 60 energy, 61 electric pulse), critical hit's
@@ -276,6 +286,7 @@ void FixesInstall() {
     GameCodeHook((void*)0x5a1e00, (void*)&Hk_CauseNew, (void**)&o_CauseNew, "who caused a shot"); GameCodeHook((void*)0x5a1cc0, (void*)&Hk_CauseLoaded, (void**)&o_CauseLoaded, "who caused a shot (loading)");
     if (g_cfg.fixCrashes) GameCodeHook((void*)0x573170, (void*)&Hk_InWater, (void**)&o_InWater, "who is in the water");
     if (g_cfg.fixCrashes) GameCodeHook((void*)0xaab350, (void*)&Hk_Part, (void**)&o_Part, "the search for parts");
+    if (g_cfg.fixCrashes) GameCodeHook((void*)0x6fb550, (void*)&Hk_Level, (void**)&o_Level, "who is near");
     if (g_cfg.fixZip && GameCodeHook((void*)0xb9bd50, (void*)&Hk_InfInit, (void**)&o_InfInit, "decompression") && GameCodeHook((void*)0xb9d230, (void*)&Hk_InfEnd, (void**)&o_InfEnd, "decompression"))
         GameCodeHook((void*)0xb9be60, (void*)&Hk_Inf, (void**)&o_Inf, "decompression");
 }

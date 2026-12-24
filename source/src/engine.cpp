@@ -446,7 +446,7 @@ void EngineInstall() {
     WriteCall(0x499493, 0x497910, (void*)&Hk_ReflectA, "Water reflections"); WriteCall(0x4994b5, 0x497d30, (void*)&Hk_ReflectB, "Water reflections (simple)"); WriteCall(0xae8e81, 0xb1d860, (void*)&Hk_WaterCopy, "Water: the picture under it");
     GameCodeHook((void*)0x871ca0, (void*)&Hk_SetCamera, (void**)&o_SetCamera, "the renderer's camera");
     if (g_cfg.fixCrashes) {
-        void PoolInstall(); PoolInstall(); TaskQueueFix(); FileLimit();
+        void PoolInstall(); PoolInstall(); void SyncInstall(); SyncInstall(); TaskQueueFix(); FileLimit();
         GameCodeHook((void*)0xbedc80, (void*)&Hk_UiMark, (void**)&o_UiMark, "the interface's list");
         GameCodeHook((void*)0xbee1c0, (void*)&Hk_UiTurn, (void**)&o_UiTurn, "the interface's list");
         GameCodeHook((void*)0xbee3a0, (void*)&Hk_UiTree, (void**)&o_UiTree, "the interface's list");
