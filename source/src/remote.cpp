@@ -361,11 +361,14 @@ static void Run(FILE* f, const std::string& line) {
     else if (c == "rec") {      // rec <name> <x y w h> <frames> <pictures for the true one> <frames a second of the game's time>
         std::string n; float fps = 120; TaaRec r = {}; is >> n >> r.x >> r.y >> r.w >> r.h >> r.frames >> r.refs >> fps; r.step = 1.f / fps;
         r.f = _wfopen((g_modDir + L"rec_" + std::wstring(n.begin(), n.end()) + L".bin").c_str(), L"wb"); if (!r.f) return;
-        const int hd[8] = {0x31434552, r.x, r.y, r.w, r.h, r.frames, g_bbW, g_bbH}; fwrite(hd, 4, 8, r.f);
+        const int hd[8] = {0x32434552, r.x, r.y, r.w, r.h, r.frames, g_bbW, g_bbH}; fwrite(hd, 4, 8, r.f);
         r.phase = r.refs; r.frame = -1; g_rec = r; MemoryBarrier(); g_rec.on = true;
         for (int i = 0; i < 3000 && g_rec.on; ++i) Sleep(50);
         fprintf(f, g_rec.on ? "not finished: %d\n" : "recorded\n", g_rec.frame);
     }
+    else if (c == "aotune") { extern float g_aoTune[4], g_aoTune2; is >> g_aoTune2 >> g_aoTune[0] >> g_aoTune[1] >> g_aoTune[2] >> g_aoTune[3]; }
+    else if (c == "grassnew") { extern bool g_taaGrassOff; extern float g_aoTune[4], g_aoTune2; int on = 1; is >> on; g_taaGrassOff = !(on & 1); const bool ao = (on & 2) != 0; g_aoTune2 = ao ? 0.004f : 9.f; g_aoTune[0] = ao ? 1.f : 0.f; g_aoTune[1] = ao ? 0.004f : 0.002f; }     // 0 as in 1.09, 1 TAA, 2 occlusion, 3 both
+    else if (c == "taacycle") { extern int g_taaCycle; is >> g_taaCycle; g_taaCycle = std::max(1, g_taaCycle); }
     else if (c == "ghost") {    // the picture of a moment in motion, and right after it the true one of the same moment (32 or more places in the pixel)
         std::string n; is >> n >> g_crop[0] >> g_crop[1] >> g_crop[2] >> g_crop[3]; extern bool g_shotFreeze;
         g_shotFreeze = true; snprintf(g_shotName, sizeof(g_shotName), "%s_a", n.c_str()); Shot(f, 2);

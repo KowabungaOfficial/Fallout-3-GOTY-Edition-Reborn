@@ -761,10 +761,11 @@ float4 cR0 : register(c1);     // clip now -> clip a frame ago, rows
 float4 cR1 : register(c2);
 float4 cR2 : register(c3);
 float4 cR3 : register(c4);
-float4 cT : register(c5);      // history usable, -, s4 there, debug view
+float4 cT : register(c5);      // history usable, least new frame's weight where grass was covered, s4 there, debug view
 float4 cJ : register(c6);      // this frame's offset (pixels, x right, y down), least new frame's weight still, in motion
 float4 cK : register(c7);      // colour box (std devs) still, in motion, things that move; depth difference that counts as moved
-float4 cC : register(c8);      // least new frame's weight on things that move, the Gaussian's strength still, in motion
+float4 cC : register(c8);      // least new frame's weight on things that move, the Gaussian's strength still, in motion, least weight in grass
+float4 cG : register(c10);     // grass: the Gaussian's strength, 1 / its sum on the average of the places in a pixel, sharpening of the history
 float3 C(float2 uv) { return tex2Dlod(s0, float4(uv, 0, 0)).rgb; }
 float3 H(float2 uv) { return tex2Dlod(s1, float4(uv, 0, 0)).rgb; }
 float4 cU : register(c9);      // the screen's part of the depth picture; how places are rounded this frame
@@ -813,13 +814,17 @@ Out main(float2 uv : TEXCOORD0) {
     float has = cT.z * (mv.a != 0.0 && abs(abs(mv.a) - dn) < 0.02 * dn ? 1.0 : 0.0);  // something that has motion of its own
     float soft = has * (mv.a < 0.0 ? 1.0 : 0.0);                                     // grass and leaves
     const float softNow = soft;
+    // In grass almost every point is an edge: three in ten had to be taken anew in every frame, others each time, and the grass
+    // shimmered when the camera went sideways. Where the point itself is grass (not the ground beside it) the frames are mixed more
+    // evenly: more of what was there stays, and a frame counts by how near its sample came to the pixel's middle.
+    const float mh = tex2Dlod(s4, float4(uv, 0, 0)).a, grass = softNow * (cC.w > 0.0 && mh < 0.0 && abs(-mh - dc) < 0.02 * dc ? 1.0 : 0.0);
     float2 po = uv + dOff + mv.xy * p;
     float own = has * saturate((length((po - pd) * cPix.zw) - 0.05) * 8.0);           // and does move, not only with the camera
     pd = lerp(pd, po, has); zExp = lerp(zExp, mv.b, has);
     float2 prev = pd - dOff;
     float vel = length((prev - uv) * cPix.zw);
     float ch = has * max(own, saturate(vel * 4.0));        // (grass that hardly sways counts as standing still, until the camera moves)
-    float ks = lerp(cC.y, cC.z, saturate(vel * 2.0));
+    float ks = lerp(lerp(cC.y, cC.z, saturate(vel * 2.0)), cG.x, grass);
     float3 sum = 0, m1 = 0, m2 = 0, mn = 1e5, mx = -1e5;
     float wsum = 0;
     [unroll] for (int y = -1; y <= 1; ++y)
@@ -872,18 +877,19 @@ Out main(float2 uv : TEXCOORD0) {
     float hd = abs(held - zExp) / max(held, 1e-4);
     if (hd < cK.w * 1.5) best *= saturate(vh - 1.0);
     float moved = own < 0.5 && was > 0.5 ? 1.0 : saturate((best - cK.w) / cK.w);      // where it has gone, the history shows it: nothing of that is kept
+    const float covered = moved; moved = min(moved, 1.0 - 0.5 * grass);
     float gone = held > zExp * 1.05 + 5e-6 ? 1.0 : 0.0;             // something nearer was here and is not in this frame
     float back = rec * saturate(1.3 - vh);
     float thin = moved < 0.5 ? max(gone * back, 0.5 * rec * saturate(1.0 - vh)) * (1.0 - ch) * (was > 0.5 || own > 0.0 ? 0.0 : 1.0) : 0.0;
     // the colours the history may have
     float3 mean = m1 / 9.0, sig = sqrt(abs(m2 / 9.0 - mean * mean));
-    float g = lerp(lerp(cK.x, cK.y, saturate(vel / 2.0)), lerp(cK.z, 1.5, soft), ch);
+    float g = lerp(lerp(cK.x, cK.y, saturate(vel / 2.0)), lerp(cK.z, 1.5 + grass, soft), ch);
     float still = saturate(1.0 - vh * 2.0) * (1.0 - ch);
     float3 wide = (mx - mn) * (0.25 * still) + float3(0.5, 0.25, 0.25) * thin;
     float3 bmn = lerp(max(mn, mean - g * sig), mn, still) - wide, bmx = lerp(min(mx, mean + g * sig), mx, still) + wide;
     float3 cc = 0.5 * (bmx + bmn), ex = 0.5 * (bmx - bmn) + 0.0001;
     if (with * thin > 0.0) prev = from;
-    float3 hs = History(prev); hs = saturate(hs + 0.3 * (hs - H(prev)));               // (read again and again, it would go soft)
+    float3 hs = History(prev); hs = saturate(hs + lerp(0.3, cG.z, grass) * (hs - H(prev)));               // (read again and again, it would go soft)
     [branch] if (thin > 0.0) {                                       // with a wide box nothing else keeps that from growing: bright rims under branches
         float2 b1 = (floor(prev * cPix.zw - 0.5) + 0.5) * p;
         float3 q0 = tex2Dlod(s6, float4(b1, 0, 0)).rgb, q1 = tex2Dlod(s6, float4(b1 + float2(p.x, 0), 0, 0)).rgb, q2 = tex2Dlod(s6, float4(b1 + float2(0, p.y), 0, 0)).rgb, q3 = tex2Dlod(s6, float4(b1 + p, 0, 0)).rgb;
@@ -897,8 +903,12 @@ Out main(float2 uv : TEXCOORD0) {
     // colours that are there now.
     n = moved > 0.5 ? 2.0 * soft : min(n + 1.0, 31.0);
     float least = lerp(cJ.z, cJ.w, saturate(vel / 4.0));
-    least = lerp(least, max(least, cC.x), ch);
+    const float least0 = least; least = lerp(least, max(least, cC.x), ch);
     float a = lerp(max(1.0 / (n + 1.0), least), 1.0 - 0.5 * soft, moved);
+    if (grass > 0.0) {
+        a = max(1.0 / (n + 1.0), lerp(least0, max(least0, cC.w), ch));
+        a = saturate(lerp(a, max(a, cT.y), covered) * wsum * cG.y);
+    }
     if (m > 1.0) n = min(n, max(4.0, floor(31.0 / m)));      // a history that had to be clipped counts for less
     float wc = a / (1.0 + L(cur)), wh = (1.0 - a) / (1.0 + L(h));
     float3 r = (cur * wc + h * wh) / (wc + wh);
@@ -940,7 +950,7 @@ static bool s_taaMvOn = false;                          // something was drawn i
 static UINT s_taaW = 0, s_taaH = 0; static D3DFORMAT s_taaFmt = D3DFMT_UNKNOWN;
 static uint32_t s_taaSeq = 0;                           // frames since TAA started: which offset, which texture
 static bool s_taaHistOk = false, s_taaUse = false, s_taaFailed = false, s_taaRun = false;
-static double s_taaPrevM[16];
+static double s_taaPrevM[16]; static double s_recM[16]; static float s_recOrg[3], s_recR[16];   // (debug: the camera of the last picture recorded)
 static float s_taaR[16];
 static float s_taaJx = 0, s_taaJy = 0;                  // this frame's offset in pixels (x right, y down)
 static double Halton(int i, int b) { double f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i /= b; } return r; }
@@ -962,9 +972,10 @@ static void RecSave(IDirect3DDevice9* dev, IDirect3DSurface9* from, D3DFORMAT f,
     if (!ok) { std::vector<uint8_t> z(g_rec.w * g_rec.h * bytes); fwrite(z.data(), 1, z.size(), g_rec.f); Log("rec: a picture could not be read"); }
     if (sys) sys->Release(); if (rt) rt->Release();
 }
+bool g_taaGrassOff = false; int g_taaCycle = 16;                                     // how many places in a pixel are taken in turn
 static void TaaOffset(uint32_t seq, float* x, float* y) {
     if (g_rec.on && !g_rec.phase) seq = g_rec.frame;
-    int k = g_taaRef ? s_taaRefDone % 256 + 1 : (int)(seq % 16) + 1;
+    int k = g_taaRef ? s_taaRefDone % 256 + 1 : (int)(seq % (uint32_t)g_taaCycle) + 1;
     *x = (float)Halton(k, 2) - 0.5f; *y = (float)Halton(k, 3) - 0.5f;
 }
 // The engine's places are seen from its camera (it takes the camera's place off all of them), so a camera of an earlier
@@ -1405,18 +1416,26 @@ static bool AaRun(IDirect3DDevice9* dev, IDirect3DTexture9* src, IDirect3DSurfac
             ++g_taaStat[0]; g_taaStat[1] += s_taaUse; g_taaStat[2] += s_taaMvOn;
             const bool ref = g_taaRef > 0 && SmaaPS(dev, kTaaRefPs, &s_psTaaRef);
             bool smaa = g_cfg.taaSmaa && !ref && g_tsDbg != 5 && SmaaStencil(dev, w, h);
-            float c[20] = {s_taaUse && g_tsDbg != 2 ? 1.f : 0.f, smaa ? 1.f : 0.f, s_taaMvOn && g_tsDbg != 6 ? 1.f : 0.f, g_tsDbg == 1 ? 1.f : 0.f,
+            float c[24] = {s_taaUse && g_tsDbg != 2 ? 1.f : 0.f, smaa ? 1.f : 0.f, s_taaMvOn && g_tsDbg != 6 ? 1.f : 0.f, g_tsDbg == 1 ? 1.f : 0.f,
                            s_taaJx, s_taaJy, 1.f / 32.f, 0.3f,
                            1.5f, 1.0f, 1.0f, 0.03f,
-                           0.4f, 4.5f, 4.5f, 0.f, s_tsDepthU, s_tsDepthV, 0.f, 0.f};
+                           0.4f, 4.5f, 4.5f, 0.24f, s_tsDepthU, s_tsDepthV, 0.f, 0.f}; c[1] = 0.5f;
             // How long an old frame may be seen is a matter of time, not of frames: at 240 frames a second the new one gets a smaller share,
             // so that four times as many make up the picture. Grass that sways has even edges then.
-            { static float dt = 1.f / 60.f; dt += (std::min(1.f / 30.f, std::max(1.f / 500.f, g_dt)) - dt) * 0.05f; const float k = g_taaRate ? 1.f : std::min(1.f, std::max(0.3f, dt * 60.f)); c[7] = 1.f - powf(1.f - c[7], sqrtf(k)); c[12] = 1.f - powf(1.f - c[12], k); }
+            { static float dt = 1.f / 60.f; dt += (std::min(1.f / 30.f, std::max(1.f / 500.f, g_dt)) - dt) * 0.05f; const float k = g_taaRate ? 1.f : std::min(1.f, std::max(0.3f, dt * 60.f)); c[7] = 1.f - powf(1.f - c[7], sqrtf(k)); c[12] = 1.f - powf(1.f - c[12], k); c[15] = g_taaGrassOff ? 0.f : 1.f - powf(1.f - c[15], k); c[1] = 1.f - powf(1.f - c[1], k);
+              // Many frames a second can each be sharp and rough; the fewer there are, the softer each of them must be.
+              const float slow = (k - 0.3f) / 0.7f; c[20] = 8.f - 3.5f * slow; c[22] = 0.5f - 0.2f * slow;
+              static float at = 0, one = 1; if (at != c[20]) {         // what the nine weights add up to, on the average of the places in a pixel
+                  at = c[20]; double sum = 0;
+                  for (int i = 1; i <= 16; ++i) for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) { const double a = x - (Halton(i, 2) - 0.5), b = y - (Halton(i, 3) - 0.5); sum += exp(-at * (a * a + b * b)); }
+                  one = (float)(16.0 / sum);
+              }
+              c[21] = one; }
             { const uint32_t k = s_taaSeq & 1023; const float x = k * 0.7548777f, y = k * 0.5698403f; c[18] = x - floorf(x) - 0.5f; c[19] = y - floorf(y) - 0.5f; }
             if (ref) { c[0] = s_taaRefDone < g_taaRef ? 1.f / (s_taaRefDone + 1) : 0.f; if (s_taaRefDone < g_taaRef) ++s_taaRefDone; }
             GpuProfLabel(dev, "TAA");
             if (g_rec.on && !g_rec.phase) {
-                float hd[24] = {s_taaJx, s_taaJy, s_taaUse ? 1.f : 0.f, s_taaMvOn ? 1.f : 0.f}; memcpy(hd + 4, s_taaR, 64); fwrite(hd, 4, 24, g_rec.f);
+                float hd[40] = {s_taaJx, s_taaJy, s_taaUse ? 1.f : 0.f, s_taaMvOn ? 1.f : 0.f}; memcpy(hd + 4, s_taaR, 64); memcpy(hd + 20, s_recR, 64); fwrite(hd, 4, 40, g_rec.f);
                 IDirect3DSurface9* q = nullptr; src->GetSurfaceLevel(0, &q); RecSave(dev, q, D3DFMT_A8R8G8B8, 4, false); q->Release();
                 static IDirect3DTexture9* full = nullptr; static IDirect3DPixelShader9* ps = nullptr;
                 if (!full) dev->CreateTexture(w, h, 1, D3DUSAGE_RENDERTARGET, D3DFMT_R32F, D3DPOOL_DEFAULT, &full, nullptr);
@@ -1439,7 +1458,7 @@ static bool AaRun(IDirect3DDevice9* dev, IDirect3DTexture9* src, IDirect3DSurfac
             dev->SetVertexShaderConstantF(0, half, 1);
             dev->SetPixelShaderConstantF(0, rtm, 1);
             dev->SetPixelShaderConstantF(1, s_taaR, 4);
-            dev->SetPixelShaderConstantF(5, c, 5);
+            dev->SetPixelShaderConstantF(5, c, 6);
             dev->SetTexture(0, src); SmaaSampler(dev, 0, false, FALSE);
             dev->SetTexture(1, s_taaHist[i ^ 1]); SmaaSampler(dev, 1, !ref, FALSE);
             dev->SetTexture(2, s_tsDepth); SmaaSampler(dev, 2, false, FALSE);
@@ -1616,6 +1635,7 @@ static bool TaaPrepare(IDirect3DDevice9* dev, const D3DSURFACE_DESC& rd) {
     for (int i = 0; i < 16; ++i) m[i] = vp[i];
     if (!TsInverse(m, inv)) { ++g_taaStat[5]; s_taaHistOk = false; return true; }
     if (s_taaHistOk) { double pm[16]; Since(s_taaPrevM, s_taaOrg, pm); s_taaUse = TsMotion(m, inv, pm, s_taaR); g_taaStat[6] += !s_taaUse; }
+    if (g_rec.on && !g_rec.phase) { double pm[16]; Since(s_recM, s_recOrg, pm); TsMotion(m, inv, pm, s_recR); for (int i = 0; i < 16; ++i) s_recM[i] = m[i]; memcpy(s_recOrg, g_cam.org, 12); }
     for (int i = 0; i < 16; ++i) s_taaPrevM[i] = m[i];
     memcpy(s_taaOrg, g_cam.org, 12);
     s_taaHistOk = true;

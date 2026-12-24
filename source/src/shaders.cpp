@@ -346,7 +346,7 @@ float Occlusion(float2 uv) {     // the same as kApply in scene.cpp
     static const float2 kO[4] = {float2(0, 0), float2(1, 0), float2(0, 1), float2(1, 1)};
     [unroll] for (int i = 0; i < 4; ++i) {
         float2 o = kO[i], t = tex2Dlod(sAo, float4((b + o) * cP.zw, 0, 0)).rg, w2 = lerp(1 - f, f, o);
-        float w = (w2.x * w2.y + 0.02) / (0.002 + abs(t.g - z) / z);
+        float w = (w2.x * w2.y + 0.02) / (cG.w + abs(t.g - z) / z);
         sum += t.r * w; ws += w;
     }
     float fog = cG.y > 1 ? pow(saturate(1.0 - (cG.x - z) / cG.y), max(cG.z, 0.01)) : 0;
@@ -626,6 +626,7 @@ struct FxSwap {
             const float x[4] = {sd.Width / 1280.f, 0, 0, 0}; d->SetPixelShaderConstantF(28, x, 1); to = s_screen;
         } else if (s_fx >= FX_TILE) {
             if (g_bbH <= 1000 || g_tileOff & 1) return;                       // nothing is stretched
+            if (!g_cfg.hudSmooth && !MenuModeNow()) return;                   // while you play, the HUD is the game's own
             to = TileShader(d, s_fx - FX_TILE); if (!to) return;
             IDirect3DBaseTexture9* t = nullptr; d->GetTexture(0, &t); D3DSURFACE_DESC sd = {}; if (t) { if (t->GetType() == D3DRTYPE_TEXTURE) ((IDirect3DTexture9*)t)->GetLevelDesc(0, &sd); t->Release(); }
             if (!sd.Width) return;

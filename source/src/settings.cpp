@@ -26,7 +26,7 @@ static const Field kFields[] = {
     FI("Effects", vignetteOn), FI("Effects", chromaOn), FI("Effects", grainOn), FF("Effects", vignette),
     FF("Effects", chroma), FF("Effects", grain), FI("Effects", dither), FF("Effects", brightness),
     FF("Effects", contrast), FF("Effects", saturation), FF("Effects", vibrance), FF("Effects", gamma),
-    FF("Effects", temperature), FI("Effects", hudEdges), FI("Controller", padExtra), FI("Controller", padAuto), FI("Controller", padStyle), FI("Controller", gyro), FF("Controller", gyroSpeed),
+    FF("Effects", temperature), FI("Effects", hudEdges), FI("Effects", hudSmooth), FI("Controller", padExtra), FI("Controller", padAuto), FI("Controller", padStyle), FI("Controller", gyro), FF("Controller", gyroSpeed),
     FF("Controller", deadzoneL), FF("Controller", deadzoneR), FF("Controller", stickCurve), FF("Controller", camSensX),
     FF("Controller", camSensY), FI("Controller", invertX), FI("Controller", invertY), FF("Controller", vibration),
     FI("Controller", swapAB), FI("Controller", mapA), FI("Controller", mapB), FI("Controller", mapX),

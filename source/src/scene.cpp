@@ -99,6 +99,10 @@ float4 main(float2 uv0 : TEXCOORD0) : COLOR {
     float3 l = c - Pos(uv - float2(cP.x, 0)), r = Pos(uv + float2(cP.x, 0)) - c;
     float3 t = c - Pos(uv - float2(0, cP.y)), b = Pos(uv + float2(0, cP.y)) - c;
     float3 dx = abs(l.z) < abs(r.z) ? l : r, dy = abs(t.z) < abs(b.z) ? t : b;
+    // (a blade of grass is thinner than the way to its neighbours: both lie behind it, or both before it. That says nothing about which
+    // way it faces, and a guess would be another one in every frame: it faces the eye)
+    if (l.z * r.z < 0 && min(abs(l.z), abs(r.z)) > c.z * cS.z) dx = float3(1, 0, 0);
+    if (t.z * b.z < 0 && min(abs(t.z), abs(b.z)) > c.z * cS.z) dy = float3(0, -1, 0);
     float3 n = normalize(cross(dy, dx)); n = dot(n, c) > 0 ? -n : n;
 #ifdef SUN
     float sun = Sunlit(px, c, n);
@@ -141,20 +145,27 @@ float4 main(float2 uv0 : TEXCOORD0) : COLOR {
 #endif
 }
 )";
+float g_aoTune[4] = {1.f, 0.004f, 1.f, 3.f}, g_aoTune2 = 0.004f;      // (debug "aotune": leak, difference in distance that counts, noise turning)
 static const char* kBlur = R"(
 sampler2D s0 : register(s0);     // occlusion, distance
-float4 cP : register(c0);        // a step
+float4 cP : register(c0);        // a step; how much grass is smoothed, how near things must be for that
 float4 main(float2 uv : TEXCOORD0) : COLOR {
     float2 c = tex2Dlod(s0, float4(uv, 0, 0)).rg;
-    float sum = c.r, ws = 1, k = 24.0 / c.g;
+    float k = 24.0 / c.g;
     float2 g = float2(tex2Dlod(s0, float4(uv + cP.xy, 0, 0)).g - c.g, c.g - tex2Dlod(s0, float4(uv - cP.xy, 0, 0)).g);
     float sl = abs(g.x) < abs(g.y) ? g.x : g.y;               // the surface's own slope
-    [unroll] for (int i = -3; i <= 3; ++i) if (i != 0) {
-        float2 t = tex2Dlod(s0, float4(uv + cP.xy * i, 0, 0)).rg;
-        float w = exp(-i * i * 0.12) * saturate(1.0 - abs(t.g - c.g - sl * i) * k);
-        sum += t.r * w; ws += w;
+    static const float kG[3] = {0.8869, 0.6188, 0.3396};      // exp(-i * i * 0.12)
+    float2 side = 0; float3 aoA, aoB, wA, wB, nA, nB;
+    [unroll] for (int i = 0; i < 3; ++i) {
+        float2 a = tex2Dlod(s0, float4(uv + cP.xy * (i + 1), 0, 0)).rg, b = tex2Dlod(s0, float4(uv - cP.xy * (i + 1), 0, 0)).rg;
+        float2 d = float2(a.g, b.g) - c.g, w = saturate(1.0 - abs(d - sl * float2(i + 1, -i - 1)) * k), n = saturate(2.0 - abs(d) * cP.w / c.g);
+        aoA[i] = a.r; aoB[i] = b.r; wA[i] = w.x; wB[i] = w.y; nA[i] = n.x; nB[i] = n.y; side += w * kG[i];
     }
-    return float4(sum / ws, c.g, 0, 0);
+    // A surface goes on to one side at least, also at its edge. In grass it goes on nowhere: every point stands alone at its own
+    // distance, and nothing would smooth the few samples it has. There the neighbours count that are about as far away.
+    float leak = cP.z * saturate(1.3 - 1.6 * max(side.x, side.y) / (0.8869 + 0.6188 + 0.3396));
+    wA = max(wA, nA * leak) * float3(kG[0], kG[1], kG[2]); wB = max(wB, nB * leak) * float3(kG[0], kG[1], kG[2]);
+    return float4((c.r + dot(aoA, wA) + dot(aoB, wB)) / (1.0 + dot(wA, 1) + dot(wB, 1)), c.g, 0, 0);
 }
 )";
 static const char* kApply = R"(
@@ -175,7 +186,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         float2 o = kO[i];
         float2 t = tex2Dlod(s1, float4((b + o) * cP.zw, 0, 0)).rg;
         float2 w2 = lerp(1 - f, f, o);
-        float w = (w2.x * w2.y + 0.02) / (0.002 + abs(t.g - z) / z);
+        float w = (w2.x * w2.y + 0.02) / (cF.w + abs(t.g - z) / z);
         sum += t.r * w; ws += w;
     }
     float ao = saturate(sum / ws);
@@ -375,7 +386,7 @@ static void Occlusion(IDirect3DDevice9* d, Pass2D& p, bool late) {
     const float zn = s_frus[4], zf = s_frus[5], w = (float)s_dw, h = (float)s_dh, hw = (float)((s_dw + 1) / 2), hh = (float)((s_dh + 1) / 2);
     if (zf <= zn || zn <= 0) return;
     const float hx = (s_frus[1] - s_frus[0]) * 0.5f, hy = (s_frus[2] - s_frus[3]) * 0.5f;
-    float c[4][4] = {{1 / w, 1 / h, hw, hh}, {hx, hy, zn * zf, zf}, {zf - zn, 85.f, Temporal() ? (float)(s_frame % 16) : 0.f, h * 0.5f / hy}, {h * 0.12f, 1.8f, 0, 0}};
+    float c[4][4] = {{1 / w, 1 / h, hw, hh}, {hx, hy, zn * zf, zf}, {zf - zn, 85.f, Temporal() && g_aoTune[2] > 0.f ? (float)(s_frame % 16) : 0.f, h * 0.5f / hy}, {h * 0.12f, 1.8f, g_aoTune2, 0}};
     d->SetPixelShaderConstantF(0, c[0], 4);
     p.Draw(s_aoZ, s_psAoZ, s_depth, nullptr);
     d->SetTexture(0, nullptr);
@@ -387,11 +398,11 @@ static void Occlusion(IDirect3DDevice9* d, Pass2D& p, bool late) {
     p.Draw(s_ao[0], s_psAo[AoKind()][g_cfg.contact != 0], s_depth, s_aoZ);
     d->SetSamplerState(1, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
     GpuProfLabel(d, "ambient occlusion: smoothing");
-    float b[4] = {1 / hw, 0, 0, 0}; d->SetPixelShaderConstantF(0, b, 1);
+    float b[4] = {1 / hw, 0, g_aoTune[0], g_aoTune[3]}; d->SetPixelShaderConstantF(0, b, 1);
     p.Draw(s_ao[1], s_psBlur, s_ao[0], nullptr);
     b[0] = 0; b[1] = 1 / hh; d->SetPixelShaderConstantF(0, b, 1);
     p.Draw(s_ao[0], s_psBlur, s_ao[1], nullptr);
-    float a[4][4] = {{hw, hh, 1 / hw, 1 / hh}, {0, 0, zn * zf, zf}, {zf - zn, g_cfg.ao ? 0.9f * g_cfg.aoStrength : 1.f, 0, 0}, {s_fog[0], s_fog[1], s_fog[2], 0}};
+    float a[4][4] = {{hw, hh, 1 / hw, 1 / hh}, {0, 0, zn * zf, zf}, {zf - zn, g_cfg.ao ? 0.9f * g_cfg.aoStrength : 1.f, 0, 0}, {s_fog[0], s_fog[1], s_fog[2], g_aoTune[1]}};
     // The game's last shader reads the scene anyway: with DXVK the mod's version of it puts the occlusion on (shaders.cpp),
     // which saves a pass over the whole picture.
     if (late) { memcpy(s_aoC, a, sizeof a); const float u[4] = {(float)s_dw / s_tw, (float)s_dh / s_th, TaaOn() ? 1.f : 0.f, 0}; memcpy(s_aoC[4], u, sizeof u); s_aoLate = true; return; }

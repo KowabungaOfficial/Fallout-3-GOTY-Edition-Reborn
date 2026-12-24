@@ -177,9 +177,13 @@ audit.cpp       checks for tests: textures against their files, the texture
 scene.cpp       the world's depth while the game goes on to the hands: with TAA
                 they get the near half of its range instead of a cleared
                 buffer, the other modes keep a copy. Ambient occlusion (half
-                size, edge-aware), sun rays, contact shadows: from each point
-                fourteen steps towards the sun through the picture of
-                distances, in the same pass as the occlusion. How dark they
+                size, edge-aware; a point that goes on to neither side, as in
+                grass, is smoothed over whatever is about as far away, and a
+                blade thinner than the way to its neighbours faces the eye:
+                its direction can not be told from the depth), sun rays,
+                contact shadows: from each point fourteen steps towards the
+                sun through the picture of distances, in the same pass as the
+                occlusion. How dark they
                 are comes from the sky's two colors, the sun's and that of the
                 light from everywhere (sky +0x6C and +0x60). The sun
                 is TES (0x107A0D8) +0x68 sky, +0x28 sun, +0x04 its node.
@@ -200,7 +204,8 @@ shaders.cpp     names the game's shaders (from shaderpackage), swaps its last
                 this pass too: past a start value, colours come ever slower
                 towards white.
                 Menus: letters and signs that are drawn larger than their
-                pictures go through the first part of FSR 1 (EASU). The glow of
+                pictures go through the first part of FSR 1 (EASU), except the
+                HUD while no menu is up (hudSmooth). The glow of
                 the Pip-Boy's lit button wrote depth, and the ambient occlusion
                 put a square around it (GlowDepth).
                 Holes: draws with an alpha test and a DXT1 picture get the
@@ -227,6 +232,13 @@ postfx.cpp      FXAA, SMAA, Temporal SMAA, TAA, the Picture page. With TAA the
                 FPS things move by fractions of a pixel. The new frame's share
                 of moving things follows the frame time, so that a second of
                 history looks the same at any rate.
+                Grass (the motion picture's alpha is below 0 there) is mixed
+                in a way of its own: what was covered a frame ago is not all
+                new, and a frame counts by how near its sample was to the
+                pixel's middle.
+                Tests: "rec <name> <x y w h> <frames> <n> <fps>" writes what
+                TAA gets, with the true picture of n samples for each frame,
+                or with n = 0 TAA's own output.
 nativemenu.cpp  the pages in the game's Settings: entries are the game's own
                 option objects, made at 0x681D60 and shown by 0x67F920. The
                 Pip-Boy's pages are made again when controller and keyboard

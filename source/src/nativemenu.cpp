@@ -89,11 +89,11 @@ static void Build() {
     OnOff("Dithering", PG_PICTURE, I(dither));
     // Camera
     Steps("Field of View", PG_CAMERA, F(fov), 65.f, 120.f, 5.f, "%.0f", 1);
-    Steps("Weapon View", PG_CAMERA, F(fovWeapon), 45.f, 90.f, 5.f, "%.0f", 1);
+    Steps("Weapon FOV", PG_CAMERA, F(fovWeapon), 45.f, 90.f, 5.f, "%.0f", 1);
     Steps("Pip-Boy FOV", PG_CAMERA, F(fovPipboy), 41.f, 80.f, 3.f, "%.0f", 1);
     OnOff("Head Bob", PG_CAMERA, I(headBob)); OnOff("Weapon Sway", PG_CAMERA, I(weaponSway));
     OnOff("Idle Camera", PG_CAMERA, I(idleCamera));
-    Add("Wide Screen HUD", PG_CAMERA, I(hudEdges), true, {0, 1}, {"Centered", "Edges"});
+    Add("Wide Screen HUD", PG_CAMERA, I(hudEdges), true, {0, 1}, {"Centered", "Edges"}); Add("HUD Text", PG_CAMERA, I(hudSmooth), false, {0, 1}, {"Original", "Smooth"});
     OnOff("Skip Title Cards", PG_CAMERA, I(skipIntro)); OnOff("Skip Launcher", PG_CAMERA, I(skipLauncher)); OnOff("Save Backups", PG_CAMERA, I(saveBackups));
     OnOff("Mouse Acceleration", PG_CAMERA, I(mouseAccel), true);
     OnOff("Full Radio Volume", 0x20, I(fixAudio));                 // on the game's own Audio page

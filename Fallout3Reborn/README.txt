@@ -1,4 +1,4 @@
-Fallout 3 GOTY Edition Reborn 1.09
+Fallout 3 GOTY Edition Reborn 1.10
 ==================================
 
 Modern PC fixes and options for Fallout 3 (GOG, Game of the Year Edition,
@@ -73,8 +73,8 @@ Picture
     people with their heads and hair, moving objects, the weapon, grass and
     leaves), Temporal SMAA (SMAA T2x), SMAA Low to Ultra, FXAA. TAA has a
     sharpness setting. Branches leave no trail and no bright rim when you
-    walk or jump past them, grass is smooth in motion, and rods and wires
-    thinner than a pixel stand still instead of blinking
+    walk or jump past them, grass stays calm, and rods and wires thinner
+    than a pixel stand still instead of blinking
   - The MSAA the launcher had: 2x, 4x and 8x, with its options for
     transparency (leaves, hair, fences) and water. Ambient occlusion works
     with it on AMD's cards and with Vulkan
@@ -101,9 +101,10 @@ Picture
   - Overall Look: one switch between the game's original look and the mod's
 
 Menus
-  - The letters and signs of the HUD, the main menu, the pause menu and all
-    others are drawn smooth at the screen's resolution. At 4K they were
-    small pictures stretched, with ragged edges
+  - The letters and signs of the main menu, the pause menu and all others are
+    drawn smooth at the screen's resolution. At 4K they were small pictures
+    stretched, with ragged edges. The HUD you see while playing is the game's
+    own, pixel for pixel; HUD Text (Camera page) smooths it as well
   - The pages of the Pip-Boy and the terminals have as many pixels as the
     screen is wide. They had 1280x720 on every screen, and at 3840x2160 the
     frames around the buttons were thinner than one of those pixels: parts of
@@ -168,7 +169,8 @@ One switch each
   - Sun rays are the mod's own and off as it comes: the engine has a pass for
     them that Bethesda left unfinished
   - Sharpening, contrast, saturation, vibrance, gamma, warmth
-  - Field of view 65 to 120, one for the hands and weapon, and one for the
+  - Field of view 65 to 120, one for the hands and weapon (Weapon FOV, 45 to
+    90: the higher, the further the weapon is from the screen), and one for the
     Pip-Boy
 
 Controllers
@@ -184,6 +186,14 @@ Controllers
     that came after the game was loaded
 
 Fixes
+  - Grass shimmered when you moved sideways. Two things of this mod did it.
+    The ambient occlusion shades with a few samples and smooths them over
+    neighbours at the same distance; in grass there are hardly any, so the
+    noise stayed. And TAA took three in ten points of the grass anew in every
+    frame. Both know grass now. Measured at one place in the Wasteland while
+    strafing at 240 FPS: the fast flicker is half of what it was and the
+    slow one about a quarter less, as calm as a picture with sixteen samples
+    in every pixel. No change in speed
   - Blades of grass, twigs, bushes and distant trees fell apart into loose
     dots at their tips. The game cuts them out of a picture wherever it is
     more than half solid (grass), and their tips are fainter than that. Each

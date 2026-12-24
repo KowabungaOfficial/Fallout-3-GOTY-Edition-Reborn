@@ -17,7 +17,7 @@
 #include <vector>
 
 #define F3R_NAME    "Fallout 3 GOTY Edition Reborn"
-#define F3R_VERSION "1.09"
+#define F3R_VERSION "1.10"
 
 // ---------------------------------------------------------------- logging
 void Log(const char* fmt, ...);
@@ -81,6 +81,7 @@ struct Settings {
     float vignette    = 0.35f, chroma = 0.3f, grain = 0.25f;
     int   dither      = 1;
     float brightness = 0.f, contrast = 1.f, saturation = 1.f, vibrance = 0.f, gamma = 1.f, temperature = 0.f;
+    int   hudSmooth   = 0;     // the HUD's letters and signs: 0 as the game draws them, 1 drawn along their edges like the menus'
     int   hudEdges    = 1;     // wide screens: the HUD at the screen's edges (0: in the middle 16:9)
     // controller
     int   padExtra    = 1;     // PlayStation / Switch / generic pads through SDL
