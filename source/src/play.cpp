@@ -162,7 +162,7 @@ static void PhotoFrame() {
 struct Shot { std::vector<uint8_t> px; int w, h; std::wstring path; };
 static volatile LONG s_saved = 0; static DWORD s_savedAt = 0; static bool s_savedOk = false;
 static DWORD WINAPI WritePng(void* q) {
-    Shot* s = (Shot*)q; const size_t row = s->w * 3 + 1; std::vector<uint8_t> raw(row * s->h);
+    Shot* s = (Shot*)q; try { const size_t row = s->w * 3 + 1; std::vector<uint8_t> raw(row * s->h);
     for (int y = 0; y < s->h; ++y) {
         uint8_t* d = &raw[y * row]; const uint8_t* a = &s->px[(size_t)y * s->w * 3], *up = y ? a - s->w * 3 : nullptr; *d++ = up ? 2 : 0;
         for (int i = 0; i < s->w * 3; ++i) d[i] = up ? (uint8_t)(a[i] - up[i]) : a[i];
@@ -176,19 +176,21 @@ static DWORD WINAPI WritePng(void* q) {
         uint8_t h[13] = {(uint8_t)(s->w >> 24), (uint8_t)(s->w >> 16), (uint8_t)(s->w >> 8), (uint8_t)s->w, (uint8_t)(s->h >> 24), (uint8_t)(s->h >> 16), (uint8_t)(s->h >> 8), (uint8_t)s->h, 8, 2, 0, 0, 0};
         const uint8_t srgb[1] = {0}; part("IHDR", h, 13); part("sRGB", srgb, 1); part("IDAT", z.data(), (uint32_t)n); part("IEND", nullptr, 0); ok = !ferror(f); fclose(f);
     } else ok = false;
-    Log(ok ? "Picture saved: %ls" : "Picture not saved: %ls", s->path.c_str()); delete s; InterlockedExchange(&s_saved, ok ? 1 : 2); return 0;
+    Log(ok ? "Picture saved: %ls" : "Picture not saved: %ls", s->path.c_str()); InterlockedExchange(&s_saved, ok ? 1 : 2);
+    } catch (...) { Log("Picture not saved: no memory left"); InterlockedExchange(&s_saved, 2); }
+    delete s; return 0;
 }
 void PlayPicture(IDirect3DDevice9* dev) {                                    // renderer.cpp, before the mod writes anything on it
     if (s_shoot != 1) return;
     s_shoot = 0; IDirect3DSurface9 *bb = nullptr, *sys = nullptr, *rt = nullptr; D3DSURFACE_DESC d; D3DLOCKED_RECT r; bool ok = false;
     if (SUCCEEDED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb)) && SUCCEEDED(bb->GetDesc(&d)) && SUCCEEDED(dev->CreateRenderTarget(d.Width, d.Height, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &rt, nullptr)) &&
         SUCCEEDED(dev->StretchRect(bb, nullptr, rt, nullptr, D3DTEXF_NONE)) && SUCCEEDED(dev->CreateOffscreenPlainSurface(d.Width, d.Height, D3DFMT_X8R8G8B8, D3DPOOL_SYSTEMMEM, &sys, nullptr)) && SUCCEEDED(dev->GetRenderTargetData(rt, sys)) && SUCCEEDED(sys->LockRect(&r, nullptr, D3DLOCK_READONLY))) {
-        Shot* s = new Shot; s->w = d.Width; s->h = d.Height; s->px.resize((size_t)s->w * s->h * 3);
+        Shot* s = new Shot; s->w = d.Width; s->h = d.Height; try { s->px.resize((size_t)s->w * s->h * 3); } catch (...) { s->h = 0; }
         for (int y = 0; y < s->h; ++y) { const uint8_t* a = (const uint8_t*)r.pBits + y * r.Pitch; uint8_t* o = &s->px[(size_t)y * s->w * 3]; for (int x = 0; x < s->w; ++x, a += 4, o += 3) { o[0] = a[2]; o[1] = a[1]; o[2] = a[0]; } }
         sys->UnlockRect();
         wchar_t p[MAX_PATH] = L""; SHGetFolderPathW(nullptr, CSIDL_MYPICTURES | CSIDL_FLAG_CREATE, nullptr, 0, p); std::wstring dir = std::wstring(p) + L"\\Fallout 3"; if (!g_cfg.dbgRemote) CreateDirectoryW(dir.c_str(), nullptr);
         SYSTEMTIME t; GetLocalTime(&t); wchar_t n[80]; swprintf(n, 80, L"\\Fallout 3 %04d-%02d-%02d %02d-%02d-%02d.%03d.png", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds); s->path = g_cfg.dbgRemote ? g_modDir + L"cap_photo.png" : dir + n;
-        if (HANDLE h = CreateThread(nullptr, 0, &WritePng, s, 0, nullptr)) { CloseHandle(h); ok = true; } else delete s;
+        if (HANDLE h = s->h ? CreateThread(nullptr, 0, &WritePng, s, 0, nullptr) : nullptr) { CloseHandle(h); ok = true; } else delete s;
     }
     if (!ok) InterlockedExchange(&s_saved, 2);
     for (IDirect3DSurface9* q : {sys, rt, bb}) if (q) q->Release();

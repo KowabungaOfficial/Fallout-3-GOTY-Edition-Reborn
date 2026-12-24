@@ -69,7 +69,7 @@ bool Is(const uint8_t* d, UINT n) {
 typedef HRESULT (WINAPI* FromMem_t)(void*, LPCVOID, UINT, void**); FromMem_t o_From = nullptr;
 HRESULT WINAPI Hk_From(void* dev, LPCVOID d, UINT n, void** t) {
     if (n != 699192 || !d || !g_cfg.fixLight || !Is((const uint8_t*)d, n)) return o_From(dev, d, n, t);
-    std::vector<uint8_t> c((const uint8_t*)d, (const uint8_t*)d + n); const DWORD t0 = GetTickCount(); Paint(c.data()); Log("The Pip-Boy's picture: shadows of the round buttons painted anew (%lu ms)", GetTickCount() - t0);
+    std::vector<uint8_t> c; const DWORD t0 = GetTickCount(); try { c.assign((const uint8_t*)d, (const uint8_t*)d + n); Paint(c.data()); } catch (...) { return o_From(dev, d, n, t); } Log("The Pip-Boy's picture: shadows of the round buttons painted anew (%lu ms)", GetTickCount() - t0);
     return o_From(dev, c.data(), n, t);
 }
 }

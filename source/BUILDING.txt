@@ -146,6 +146,46 @@ fixes.cpp       bugs of the engine itself, and the things of the add-ons that
                 is two pixels of the screen; it is held at 4/3 of a unit or
                 more. The local map's pictures (cases 0x1B to 0x1D) are 512
                 instead of 128.
+  Leaving a place  a cell keeps two lists beside that of its things: the ones
+                with a script (+0x4C) and those to activate (+0x54). 0x4DE880
+                looks at the thing's flags for whether it is on them, and by
+                then they can say no. It is taken off both in any case.
+  Conversations somebody who is deleted while he talks has no process (+0x60).
+                0x6FE810 and 0x6FECD0 leave him alone, and the window (0x63F088,
+                0x63D19D, 0x63D1AC) closes.
+                0x765E40 and 0x6F99E0 ask for the process, too. When a voice
+                ends, 0x767570 looks for the mouth in a body that can be gone
+                (0x7675D3). 0x8ED680 moves somebody without a controller.
+  Aiming        V.A.T.S. draws its target each frame (0x69FF10). One without a
+                body is not drawn, and who loses his body (0x7D0570) comes off
+                the list with 0x691300.
+  Saving        0x6D36E0 writes the world or the room of what was made while
+                playing. A place that is not in the game's files (cow
+                DLC01Raidertime 0 0) is made up and loses its world when the
+                player leaves; a persistent thing in it, such as a pile of ash,
+                then has neither (0x6D3856 reads the number of nothing). The
+                three calls of 0x4E8880 give the place from its note
+                (0x4EEB90), and 0x6CEA3E leaves out who has none.
+  Loading       while 0x6CF2B0 runs (BGSSaveLoadGame +0x244 bit 3), links in the
+                extra data are still form IDs. The player's InitLoadGame has
+                the HUD show its line again (0x64BFB0): with a pile of ash
+                there, 0x40C8D0 gave the ID for a pointer (0x4E66C0). The line
+                is taken away instead.
+  Water in caves  a TESWaterListener keeps the bodies in a placed water: zones
+                (+0x18), who is in them (zone +0x14), his body's parts (+0x54),
+                and who waits to be taken off (+0x34). 0x573170 puts one part
+                of a body there, not the others, and 0x4F89A0 drops it without
+                a look at the zone. Update (0x573AE0) then reads parts that are
+                gone. Who left and is still on the list is remembered, and
+                comes off when the part (0x90BF00) or the body (0x900710) is
+                taken apart.
+  Piles         the count of a thing on the ground is a short. 0x7769F0 (what
+                the player drops) makes several piles of more than 32,767.
+  Ash piles     0x4DEC50 makes a place anew after iHoursToRespawnCell. It
+                deletes the pile of somebody who stays dead, not of somebody
+                who comes back.
+  The screen's number  iAdapter (0x106F8B4) is 0 while the settings are read:
+                it can name a screen that is gone.
   Decompression the engine's inflate (0xB9BD50, 0xB9BE60, 0xB9D230) is
                 zlib-ng's. It is about a tenth faster.
 loops.cpp       animations that go round (cycle type 0). When a .kf has been
@@ -323,12 +363,25 @@ turns.cpp       the loading picture is drawn by a thread of its own (0x6596B0).
 sound.cpp       the voices go through libvorbis 1.3.7 inside the mod (the
                 game's imports are turned to it), and Windows' own MP3 decoder
                 is put into the music's DirectShow graph before others.
+                msmpeg2ac3dec.dll is not let in (KB5124010).
 main.cpp        in FalloutLauncher.exe: starts Fallout3.exe and ends the
                 launcher (not with Shift held down). In the game: loads DXVK
                 or Windows' own Direct3D 9. A Vulkan 1.3 driver is asked for
                 first (DXVK ends the program without one), and a start with
                 Vulkan that never got to a picture is followed by one with
                 DirectX 9.
+rescue.cpp      the Crash Guard, a handler that sees every exception first. A
+                read or write below 64 KB by the game's own code: the register
+                it goes through points at an empty page for that one
+                instruction (one step), then it gets its number back. A call
+                of a function of nothing: back to the caller with nothing as
+                the answer. The arguments must come off the stack as that
+                function would have done it; purge_tab.inc has the number for
+                43,420 calls of the program (tools/purge works them out from
+                the program: every path of every function has to add up). A
+                division by zero is left out. The C library's own checks
+                (0xC01E67) and pure virtual calls (0xC001E0) end up here too.
+                More than 400 a second at one place are let through.
 window.cpp      the window, the picture's shape in it, starting again, the
                 cursor kept on the game's screen. SC_KEYMENU (Alt) does not
                 reach Windows (0x6E5130 gets the window's messages).
@@ -348,13 +401,19 @@ the loading picture gets on (turns), the state of the Extras and the loot list
 (tiles), what has been put away as mist (mist), how fast each clock goes against the wall (clocks), the game's fonts
 (fonts), a turning controller (sdlpad 1, gyro, angle), how long people keep
 their guard up (blocks), a console line for everybody near (each). oldfix 1
-switches the engine fixes of versions 1.07 and 1.08 off to compare. probe.cpp
+switches the engine fixes of version 1.07 and later off to compare. probe.cpp
 counts how often a function of the game is called (count, counts), writes the
 calls with their arguments into a file (notes) and plays at random (fuzz:
 seconds, seed, pip or world or menu). F3R_SLOWPIC=10 in the environment holds
 each loading picture open for 10 ms, which brings out what turns.cpp is for;
 F3R_NOTURNS=1 leaves its lock out. If the main thread hangs for 25 seconds, the
 log gets the stacks of all threads and the game ends.
+For the Crash Guard: rescue lists what it has caught, nulltest makes one mistake
+on purpose, inject <function> <bytes of arguments> <n> lets every n-th call of a
+function answer nothing. q is con without waiting, howmany <form> counts things
+in the place you are in, pick and pdrop take and drop them, ropen and rclick
+work the Repair window, mods lists the DLLs that are loaded, front brings the
+game to the front (keys only reach it there), timefn times a function.
 For damaged memory: refs [microseconds] (refs.cpp) watches every count of owners
 and every small piece of memory, reports what is given back twice or counted
 after that with everybody's way there, and lets the threads dawdle at random;

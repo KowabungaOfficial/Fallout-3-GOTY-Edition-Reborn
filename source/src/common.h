@@ -17,7 +17,7 @@
 #include <vector>
 
 #define F3R_NAME    "Fallout 3 GOTY Edition Reborn"
-#define F3R_VERSION "1.10"
+#define F3R_VERSION "1.11"
 
 // ---------------------------------------------------------------- logging
 void Log(const char* fmt, ...);
@@ -125,6 +125,7 @@ struct Settings {
     int   fixData     = 1;     // mistakes in the game's data (fixes.cpp, records.cpp)
     int   fixZip      = 1;     // a present-day decompressor
     int   fixCrashes  = 1;     // the engine settings that keep it stable on today's processors
+    int   crashGuard  = 1;     // the game reads from something that is not there: it goes on instead of crashing (rescue.cpp)
     // debugging ([Debug] in the ini)
     int   dbgRemote = 0, dbgPerf = 0, dbgTaaKeys = 0, dbgFxKeys = 0, dbgVirtualPad = 0, dbgPadTest = 0, dbgPadStyle = 0, dbgGfxProbe = 0, dbgPassthrough = 0;
 };
@@ -153,7 +154,7 @@ bool  ApiHook(const wchar_t* dll, const char* func, void* detour, void** orig);
 bool  ApiUnhook(const wchar_t* dll, const char* func);
 void  MiscFrame();
 void  GfxProbeCompiler(HMODULE d3dcompiler);
-void  MenuNote(const char* text);
+void  MenuNote(const char* text, int ms = 3500);
 void  GfxProbeDevice(IDirect3DDevice9* dev);
 uint8_t* PatternScan(HMODULE mod, const char* pattern, uint8_t* start = nullptr);
 bool  WriteMem(void* dst, const void* src, size_t len);
@@ -239,7 +240,6 @@ void MenuInit(IDirect3DDevice9* dev, HWND hwnd);  // the FPS counter
 void MenuDraw(IDirect3DDevice9* dev);
 void MenuLost();
 void MenuReset();
-void MenuNote(const char* text);
 void PostFxLost();
 extern std::string g_pfxError;
 

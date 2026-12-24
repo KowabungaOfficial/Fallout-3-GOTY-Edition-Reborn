@@ -62,7 +62,19 @@ static HRESULT WINAPI Hk_CoCreate(REFCLSID c, LPUNKNOWN outer, DWORD ctx, REFIID
     g->Release();
     return hr;
 }
+// A preview update of Windows 11 (KB5124010, September 2026) brought a decoder for AC-3 that ends the program. When the music
+// changes, Windows tries one decoder after another, that one too; and this game has no AC-3. For it the file is not there.
+typedef HMODULE (WINAPI* LoadEx_t)(LPCWSTR, HANDLE, DWORD); static LoadEx_t o_LoadEx; volatile LONG g_ac3 = 0;
+static HMODULE WINAPI Hk_LoadEx(LPCWSTR name, HANDLE file, DWORD flags) {
+    if (name && !((uintptr_t)name >> 16 == 0)) {
+        const wchar_t* n = name; for (const wchar_t* p = name; *p; ++p) if (*p == L'\\' || *p == L'/') n = p + 1;
+        static wchar_t test[32] = L""; static bool asked = false; if (g_cfg.dbgRemote && !asked) { asked = true; GetEnvironmentVariableW(L"F3R_BLOCK", test, 32); }      // (for tests: another file's name)
+        if (!_wcsnicmp(n, L"msmpeg2ac3dec", 13) || (*test && !_wcsnicmp(n, test, wcslen(test)))) { if (InterlockedIncrement(&g_ac3) == 1) Log("Windows wanted its AC-3 decoder for the music: kept out"); SetLastError(ERROR_MOD_NOT_FOUND); return nullptr; }
+    }
+    return o_LoadEx(name, file, flags);
+}
 void SoundInstall() {
+    if (g_cfg.fixCrashes) ApiHook(L"kernelbase.dll", "LoadLibraryExW", (void*)&Hk_LoadEx, (void**)&o_LoadEx);
     if (!g_cfg.fixAudio) return;
     HMODULE exe = GetModuleHandleW(nullptr);
     VoicesInstall(exe);

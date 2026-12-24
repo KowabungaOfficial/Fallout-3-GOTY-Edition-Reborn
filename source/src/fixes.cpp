@@ -1,6 +1,8 @@
 // Bugs of the engine itself, put right where they are: the sunlight, the light on the first-person weapon, what saved games
 // drag along, and the old decompressor. Each was traced in the game's own code.
 #include "common.h"
+#include <algorithm>
+#include <vector>
 #include <math.h>
 #include <zlib-ng.h>
 template <class T> static T& At(uint32_t a) { return *(T*)(uintptr_t)a; }
@@ -102,6 +104,31 @@ static void NewRating() { uint8_t* p = At<uint8_t*>(0x107a104); if (p && !g_dbgO
 static void __stdcall Hk_Repair(void* item) { o_Repair(item); NewRating(); }
 static void __fastcall Hk_RepairPaid(void* menu, void* e, void* item) { if (!item) return; o_RepairPaid(menu, e, item); NewRating(); }
 
+// A pile on the ground counts to 32,767. More caps or rounds dropped at once came out as a number below zero: whoever picked the
+// pile up again had less than before. They fall in several piles now.
+static void* (__fastcall* o_Drop)(uint8_t*, void*, void*, void*, int, void*, void*);
+static void* __fastcall Hk_Drop(uint8_t* p, void* e, void* what, void* extra, int count, void* at, void* turn) {
+    for (int k = 0; count > 32767 && !extra && !g_dbgOldFixes && k < 64; ++k) { o_Drop(p, e, what, extra, 32767, at, turn); count -= 32767; }
+    return o_Drop(p, e, what, extra, count, at, turn);
+}
+
+// A place that has not been visited for days is made anew: who died there and comes back stands there again, but the pile of ash (or
+// goo) he had become stayed on the floor for good, and opening it meant talking to him. Every death by energy weapons left one more.
+static uint8_t (__fastcall* o_Expired)(uint8_t*); int g_ashGone = 0;
+static uint8_t __fastcall Hk_Expired(uint8_t* cell) {
+    const uint8_t r = o_Expired(cell); if (g_dbgOldFixes) return r;
+    struct Node { uint8_t* ref; Node* next; }; uint8_t* found[64]; int n = 0; void *ash = At<void*>(0x1071698), *goo = At<void*>(0x107169c);
+    for (Node* o = (Node*)(cell + 0xac); o && n < 64; o = o->next) if (uint8_t* p = o->ref) { void* base = *(void**)(p + 0x1c); if (base && (base == ash || base == goo) && !(*(uint32_t*)(p + 8) & 0x20)) found[n++] = p; }
+    auto Link = [](uint8_t* p) { return ((uint8_t* (__thiscall*)(void*))0x40c8d0)(p + 0x40); };
+    for (int i = 0; i < n; ++i) {
+        uint8_t* who = Link(found[i]); if (!who) continue; void** vt = *(void***)who;
+        if (!((char (__thiscall*)(void*))vt[0x100 / 4])(who) || ((char (__thiscall*)(void*, int))vt[0x22c / 4])(who, 0)) continue;      // not a person, or dead
+        if (Link(who) == found[i]) ((void (__thiscall*)(void*, void*))0x411bd0)(who + 0x40, nullptr);
+        ((void (__thiscall*)(void*, void*))0x411bd0)(found[i] + 0x40, nullptr); ((void (__thiscall*)(void*))0x4e7d50)(found[i]); ++g_ashGone;
+    }
+    return r;
+}
+
 // ------------------------------------------------------------------ what went by frames instead of time
 // People who bump into each other are turned aside, less with every frame (0.05 each, made for 60 a second).
 static long double (__fastcall* o_Aside)(uint8_t*, void*, float, float);
@@ -181,6 +208,107 @@ static uint8_t* __cdecl Hk_Part(uint8_t* thing, const char* name, char deep) {
     }
     return o_Part(thing, name, deep);
 }
+
+// A place keeps a list of its things whose scripts run (and one of those that activate others). When a thing goes, it is only taken
+// off when it still has a script, and somebody who had it from an item he carried has lost that by then: the game went on running
+// the script of a thing whose memory belonged to others already (found by letting 1,800 people come and go).
+static void (__fastcall* o_LeaveCell)(uint8_t*, void*, uint8_t*); int g_leftOn = 0;
+static void __fastcall Hk_LeaveCell(uint8_t* cell, void* e, uint8_t* ref) {
+    o_LeaveCell(cell, e, ref);
+    uint8_t* loaded = cell && ref ? *(uint8_t**)(cell + 0xc4) : nullptr; if (!loaded || g_dbgOldFixes) return;
+    struct Node { uint8_t* ref; Node* next; };
+    for (int at : {0x4c, 0x54}) for (int guard = 0; guard < 8; ++guard) {
+        bool there = false; for (const Node* n = (const Node*)(loaded + at); n; n = n->next) if (n->ref == ref) { there = true; break; }
+        if (!there) break;
+        ((void (__thiscall*)(void*, uint8_t**))0x421610)(loaded + at, &ref);
+        if (!g_leftOn++) Log("A thing that is gone was still on its place's list of scripts: taken off");
+    }
+}
+// Somebody is sent away (disabled) while he talks to the player: what he does in a conversation goes on for a moment, but what he
+// was doing is gone with him.
+static void (__fastcall *o_Talks)(uint8_t*, void*, uint32_t, uint32_t, uint32_t), (__fastcall *o_TalksToo)(uint8_t*, void*, float);
+static void __fastcall Hk_Talks(uint8_t* a, void* e, uint32_t x, uint32_t y, uint32_t z) { if (a && *(void**)(a + 0x60)) o_Talks(a, e, x, y, z); }
+static void __fastcall Hk_TalksToo(uint8_t* a, void* e, float dt) { if (a && *(void**)(a + 0x60)) o_TalksToo(a, e, dt); }
+static void (__fastcall* o_TalkState)(uint8_t*, void*, uint32_t);
+static void __fastcall Hk_TalkState(uint8_t* a, void* e, uint32_t on) { if (a && *(void**)(a + 0x60)) o_TalkState(a, e, on); }
+static void (__cdecl* o_LastWord)(int, int);
+static void __cdecl Hk_LastWord(int a, int keep) {                 // the one who spoke last (0x107AC98) puts his face at rest
+    uint8_t*& who = At<uint8_t*>(0x107ac98); if (!who || *(void**)(who + 0x60)) { o_LastWord(a, keep); return; }
+    who = nullptr; if (!(keep & 0xff)) At<float>(0x1076144) = At<float>(0xf63264);
+}
+// Somebody who comes back from the dead has no body for the physics yet, and is moved already (0x768DE6).
+static void (__fastcall* o_MoveStill)(void*, void*, void*, int);
+static void __fastcall Hk_MoveStill(void* body, void* e, void* how, int player) { if (body) o_MoveStill(body, e, how, player); }
+// V.A.T.S. aims at somebody who is gone in that moment (a script takes him away): his place in the list of targets stayed, and his
+// picture was drawn all the same, each frame. When he loses his body (0x7D0570) he comes off the list, as a mine does that has gone
+// off (0x691300): the next one is aimed at, or V.A.T.S. closes.
+static void (__fastcall* o_DrawAim)(uint8_t*, void*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+static void __fastcall Hk_DrawAim(uint8_t* t, void* e, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t f, uint32_t g) {
+    void* who = *(void**)(t + 4); if (!who || ((void* (__thiscall*)(void*))(*(void***)who)[0x1d0 / 4])(who)) o_DrawAim(t, e, a, b, c, d, f, g);
+}
+static void (__fastcall* o_LoseAim)(void*, void*, void*);
+static void __fastcall Hk_LoseAim(void* vats, void* e, void* who) {
+    struct Node { void** it; Node* next; }; bool listed = false;
+    if (who && GetCurrentThreadId() == GetWindowThreadProcessId(g_hwnd, nullptr)) {
+        for (Node* o = (Node*)0x10774a8; o && !listed; o = o->next) listed = o->it && *o->it == who;
+        if (listed) ((void (__cdecl*)(void*))0x691300)(who);
+        uint8_t* fx = ((uint8_t* (__cdecl*)())0x619e50)(); if (fx && *(void**)(fx + 4) == who) ((void (__thiscall*)(void*, void*, int, int))0x69e4e0)(fx, nullptr, -1, 0);
+    }
+    o_LoseAim(vats, e, who);
+}
+// A voice ends because its speaker (a door's intercom, a robot in the wall) is taken away: his mouth is looked for in a body that
+// is gone already (0x7675D3).
+static void* __fastcall FindInBody(void* body, void*, void* kind) { return body ? ((void* (__thiscall*)(void*, void*))0x825200)(body, kind) : nullptr; }
+// A saved game holds each thing that was made while playing with its place: the land it is in, or its room. The engine makes up a place
+// that is not in the game's files as somebody goes there, and can forget its land behind him (seen in DLC01Raidertime, The Pitt). A
+// pile of ash left there keeps a note of where it belongs (0x4EEB90), but no land, and the engine asked for the number of nothing: a
+// crash in every save and autosave from then on (0x6D3856). The place in the note is written now; at loading the engine throws the
+// thing away if it does not find it. One without even that is left out. A thing of the game's own files is written without a place
+// then, as the engine reads it back.
+int g_noPlace = 0;
+static bool InMemory(const void* p) { MEMORY_BASIC_INFORMATION m; return VirtualQuery(p, &m, sizeof m) && m.State == MEM_COMMIT && !(m.Protect & (PAGE_NOACCESS | PAGE_GUARD)); }
+static uint8_t* FormOf(uint32_t id) { return ((uint8_t* (__cdecl*)(uint32_t))0x455190)(id); }
+static uint8_t* PlaceOf(uint8_t* ref) {
+    uint8_t* c = *(uint8_t**)(ref + 0x3c); if (c) return c;
+    c = ((uint8_t* (__thiscall*)(void*))**(void***)(ref + 0x18))(ref + 0x18); return c && InMemory(c + 0xc) && FormOf(*(uint32_t*)(c + 0xc)) == c ? c : nullptr;      // it can be gone itself
+}
+static void SaveNote(uint8_t* r, const char* what, uint8_t* place) {
+    if (g_noPlace++ >= 8) return;
+    const uint8_t* base = *(uint8_t**)(r + 0x1c); Log("Saving: %08x (%08x, kind %02x, flags %08x) %s %08x", *(uint32_t*)(r + 0xc), base ? *(const uint32_t*)(base + 0xc) : 0, r[4], *(uint32_t*)(r + 8), what, place ? *(uint32_t*)(place + 0xc) : 0);
+}
+static uint8_t* __cdecl FormToSave(uint32_t id) {
+    uint8_t* r = FormOf(id); if (!r || id < 0xff000000 || !((uint8_t (__cdecl*)(uint32_t))0x4e68c0)(r[4]) || (PlaceOf(r) && *(void**)(r + 0x1c))) return r;
+    SaveNote(r, "has no place any more and is left out", nullptr); return g_dbgOldFixes ? r : nullptr;
+}
+static void* __fastcall WorldToSave(uint8_t* ref) {
+    static uint32_t nowhere[16]; void* w = ((void* (__thiscall*)(void*))0x4e8880)(ref);
+    if (w || *(void**)(ref + 0x3c)) return w;
+    uint8_t* p = PlaceOf(ref); SaveNote(ref, "belongs to", p); return g_dbgOldFixes ? nullptr : p ? (void*)p : nowhere;
+}
+// While a saved game is read, links between things are still their numbers, until each has had its turn (0x6CF2B0). The player's turn
+// shows the line about what he looks at again. A pile of ash there answered with the number of whose it is, taken for him: a crash at
+// 0x4E66C0. Nothing is looked at while a game is read.
+int g_lineAtLoad = 0;
+static void (__cdecl* o_LineAgain)();
+static void __cdecl Hk_LineAgain() {
+    const uint8_t* s = At<uint8_t*>(0x1079858); if (!s || !(*(const uint32_t*)(s + 0x244) & 8) || g_dbgOldFixes) { o_LineAgain(); return; }
+    const uint8_t* hud = At<uint8_t*>(0x10762b4); if (hud && *(void* const*)(hud + 0x188)) { ++g_lineAtLoad; ((void (__cdecl*)(void*, int, int))0x64a130)(nullptr, 0, 0); }
+}
+// "activate" in the console, for a thing that talks but is nobody: the console wants the name of who offers his services (0x512570).
+static const char* __fastcall NameOf(void* ref) { return ref ? ((const char* (__thiscall*)(void*))0x4e9a10)(ref) : "Nobody"; }
+// And the window of the conversation asks what he is doing, each frame and once more when it closes. Without an answer it closes now.
+__attribute__((naked)) static void AskDoing() { asm("mov 0x60(%eax),%ecx\n test %ecx,%ecx\n jz 1f\n cmpl $0,0x28(%ecx)\n ret\n1: cmp $0,%esp\n ret"); }      // (not zero: he is not near any more)
+__attribute__((naked)) static void EndDoing() { asm("mov 0x60(%edi),%ecx\n test %ecx,%ecx\n jz 1f\n mov (%ecx),%edx\n push $0x63d1a2\n ret\n1: push $0x63d1ac\n ret"); }
+__attribute__((naked)) static void EndDoing2() { asm("mov 0x60(%esi),%ecx\n test %ecx,%ecx\n jz 1f\n flds 0xf5e8e4\n push $0x63d1b5\n ret\n1: push $0x63d1c3\n ret"); }
+static void DialogWindow() {
+    static const uint8_t a[7] = {0x8b, 0x48, 0x60, 0x83, 0x79, 0x28, 0x00}, b[5] = {0x8b, 0x4f, 0x60, 0x8b, 0x11}, c[9] = {0x8b, 0x4e, 0x60, 0xd9, 0x05, 0xe4, 0xe8, 0xf5, 0x00};
+    if (memcmp((void*)0x63f088, a, 7) || memcmp((void*)0x63d19d, b, 5) || memcmp((void*)0x63d1ac, c, 9)) { Log("The window of a conversation is left alone"); return; }
+    auto go = [](uint32_t at, uint8_t op, void* to, int len) { uint8_t p[9]; memset(p, 0x90, 9); p[0] = op; const int32_t d = (int32_t)((uint32_t)(uintptr_t)to - at - 5); memcpy(p + 1, &d, 4); WriteMem((void*)(uintptr_t)at, p, len); };
+    go(0x63f088, 0xe8, (void*)&AskDoing, 7); go(0x63d19d, 0xe9, (void*)&EndDoing, 5); go(0x63d1ac, 0xe9, (void*)&EndDoing2, 9);
+}
+// Somebody whose model has no movements of its own is killed: the engine stops all of them without looking whether there are any.
+static void (__fastcall* o_StopAll)(uint8_t*, void*, int);
+static void __fastcall Hk_StopAll(uint8_t* m, void* e, int how) { if (m) o_StopAll(m, e, how); }
 
 // People far from the player are kept with less about them than those near (Actor::ChangeProcessLevel, 0x6FB550), by whether the
 // cell they stand in is loaded. That was asked about the player too: when he is moved several cells at once (player.setpos), his old
@@ -266,11 +394,58 @@ void FixesReport(FILE* f) {
         g_causes[0], g_causes[1], g_causes[2], g_handLights, g_eyeSeen, g_landLights);
     g_infTime = 0; g_infOut = g_infCalls = 0; memset(g_causes, 0, sizeof(g_causes)); g_handLights = g_eyeSeen = g_landLights = 0;
 }
-void FixesFrame() { SunNow(); DataFixes(); }
+void RescueFrame();
+void FixesFrame() { SunNow(); DataFixes(); RescueFrame(); }
 // Water that somebody placed tells who is in it, the player too, and asks his cell how high the water stands. While he is moved
 // to another place he has no cell for a moment (a crash in a test at 0x4D5350, when he landed in such water).
+// And it keeps a list of the bodies in it, for the swimming. A dead creature has a dozen of them, and when it is taken away only one
+// comes off the list: the engine takes the others for the same (0x573170). They were asked for their place from then on, long after
+// their memory had been given to something else. Who left the water and is still on the list is remembered here, and comes off it
+// when the body is taken apart.
+// The same goes for those who wait to be taken off (+0x34), with their main body (the engine drops them too when somebody is taken away,
+// but the bodies that leave the water a moment later are put there again).
+static std::vector<std::pair<uint8_t*, uint8_t*>> s_left; static CRITICAL_SECTION s_leftCs; int g_waterLeft = 0, g_waterGone = 0, g_waterWait = 0;      // the water's list and the body's part (+0x10)
+static bool InWaters(uint8_t* list, uint8_t* part, bool off) {
+    bool any = false;
+    for (uint8_t *z = *(uint8_t**)(list + 0x18), *nz; z; z = nz) { nz = *(uint8_t**)(z + 8); if (nz) nz -= 4;
+        for (uint8_t *t = *(uint8_t**)(z + 0x14), *nt; t; t = nt) { nt = *(uint8_t**)(t + 0x14); if (nt) nt -= 0x10;
+            uint8_t** a = *(uint8_t***)(t + 0x54); uint32_t& n = *(uint32_t*)(t + 0x58); bool here = false;
+            for (uint32_t i = 0; a && i < n; ++i) if (a[i] == part) { any = here = true; if (!off) return true; memmove(a + i, a + i + 1, (n - i - 1) * 4); --n; --i; }
+            if (here && !n) ((void (__thiscall*)(void*, void*))0x567f60)(z, t); } }      // nobody of him is left in it
+    return any;
+}
+static void NoWait(uint8_t* list, void* part, void* main) {      // who waits: himself, main body, water, zone, part
+    for (void** n = *(void***)(list + 0x34); n;) { void** w = (void**)n[2]; if (!w || (w[4] != part && w[1] != main)) { n = (void**)*n; continue; }
+        if (!g_waterWait++) Log("A body that is gone was still waiting to leave a water: taken off"); ((int (__thiscall*)(void*, void***))0x573460)(list + 0x34, &n); ((void (__thiscall*)(void*, void*))0x86ba60)((void*)0x1090a78, w); }
+}
 static uint8_t (__fastcall* o_InWater)(void*, void*, void*);
-static uint8_t __fastcall Hk_InWater(void* t, void* e, void* who) { const uint8_t* p = At<uint8_t*>(0x107a104); return p && !*(void* const*)(p + 0x3c) ? 0 : o_InWater(t, e, who); }
+static uint8_t __fastcall Hk_InWater(void* t, void* e, void* who) {
+    const uint8_t* p = At<uint8_t*>(0x107a104); const uint8_t r = p && !*(void* const*)(p + 0x3c) ? 0 : o_InWater(t, e, who);
+    uint8_t* part = who ? *(uint8_t**)((uint8_t*)who + 0x28) : nullptr; if (!part || g_dbgOldFixes) return r;
+    EnterCriticalSection(&s_leftCs); const std::pair<uint8_t*, uint8_t*> me((uint8_t*)t, part);
+    bool on = InWaters(me.first, part, false); for (void** n = *(void***)(me.first + 0x34); n && !on; n = (void**)*n) on = n[2] && ((void**)n[2])[4] == part;
+    if (on && std::find(s_left.begin(), s_left.end(), me) == s_left.end()) { s_left.push_back(me); ++g_waterLeft; }
+    LeaveCriticalSection(&s_leftCs); return r;
+}
+static void (__fastcall* o_BodyEnds)(uint8_t*);
+static void __fastcall Hk_BodyEnds(uint8_t* body) {
+    if (!s_left.empty()) { EnterCriticalSection(&s_leftCs);
+        for (size_t i = s_left.size(); i-- > 0;) if (s_left[i].second == body + 0x10) {
+            uint8_t* list = s_left[i].first; s_left.erase(s_left.begin() + i);
+            if (InWaters(list, body + 0x10, true) && !g_waterGone++) Log("A body that is gone was still on the list of a water: taken off");
+            NoWait(list, body + 0x10, nullptr); }
+        LeaveCriticalSection(&s_leftCs); }
+    o_BodyEnds(body);
+}
+static void (__fastcall* o_MainEnds)(void*);
+static void __fastcall Hk_MainEnds(void* main) {
+    if (!s_left.empty()) { EnterCriticalSection(&s_leftCs); uint8_t* last = nullptr; for (auto& x : s_left) if (x.first != last) NoWait(last = x.first, nullptr, main); LeaveCriticalSection(&s_leftCs); }
+    o_MainEnds(main);
+}
+static void (__fastcall* o_WaterEnds)(uint8_t*);
+static void __fastcall Hk_WaterEnds(uint8_t* list) {
+    o_WaterEnds(list); EnterCriticalSection(&s_leftCs); s_left.erase(std::remove_if(s_left.begin(), s_left.end(), [list](const std::pair<uint8_t*, uint8_t*>& x) { return x.first == list; }), s_left.end()); LeaveCriticalSection(&s_leftCs);
+}
 
 void FixesInstall() {
     static const uint8_t kSun[6] = {0xd9, 0x05, 0x0c, 0xe1, 0xf5, 0x00}; s_sunY = At<float>(0xf5e10c);
@@ -281,11 +456,14 @@ void FixesInstall() {
     GameCodeHook((void*)0xb61670, (void*)&Hk_Land, (void**)&o_Land, "the lights on the land");
     GameCodeHook((void*)0x7bca90, (void*)&Hk_BlastLight, (void**)&o_BlastLight, "explosions' light"); GameCodeHook((void*)0x7c6d70, (void*)&Hk_FlashLight, (void**)&o_FlashLight, "muzzle flashes' light"); GameCodeHook((void*)0x7c91f0, (void*)&Hk_ShotLight, (void**)&o_ShotLight, "shots' light");
     if (g_cfg.fixData) { GameCodeHook((void*)0x6720c0, (void*)&Hk_Repair, (void**)&o_Repair, "repairs"); GameCodeHook((void*)0x6739e0, (void*)&Hk_RepairPaid, (void**)&o_RepairPaid, "repairs by a trader"); }
+    GameCodeHook((void*)0x7769f0, (void*)&Hk_Drop, (void**)&o_Drop, "dropping");
      GameCodeHook((void*)0x8e8970, (void*)&Hk_Aside, (void**)&o_Aside, "people turning aside");
     GameCodeHook((void*)0x433c10, (void*)&Hk_Near, (void**)&o_Near, "what is loaded first");
     GameCodeHook((void*)0x5a1e00, (void*)&Hk_CauseNew, (void**)&o_CauseNew, "who caused a shot"); GameCodeHook((void*)0x5a1cc0, (void*)&Hk_CauseLoaded, (void**)&o_CauseLoaded, "who caused a shot (loading)");
-    if (g_cfg.fixCrashes) GameCodeHook((void*)0x573170, (void*)&Hk_InWater, (void**)&o_InWater, "who is in the water");
+    if (g_cfg.fixData) GameCodeHook((void*)0x4dec50, (void*)&Hk_Expired, (void**)&o_Expired, "places made anew");
+    if (g_cfg.fixCrashes) { InitializeCriticalSection(&s_leftCs); GameCodeHook((void*)0x573170, (void*)&Hk_InWater, (void**)&o_InWater, "who is in the water"); GameCodeHook((void*)0x90bf00, (void*)&Hk_BodyEnds, (void**)&o_BodyEnds, "the end of a body"); GameCodeHook((void*)0x900710, (void*)&Hk_MainEnds, (void**)&o_MainEnds, "the end of a main body"); GameCodeHook((void*)0x573a40, (void*)&Hk_WaterEnds, (void**)&o_WaterEnds, "the end of a water"); }
     if (g_cfg.fixCrashes) GameCodeHook((void*)0xaab350, (void*)&Hk_Part, (void**)&o_Part, "the search for parts");
+    if (g_cfg.fixCrashes) { GameCodeHook((void*)0x4de880, (void*)&Hk_LeaveCell, (void**)&o_LeaveCell, "things that leave a place"); GameCodeHook((void*)0x45c7f0, (void*)&Hk_StopAll, (void**)&o_StopAll, "stopping movements"); GameCodeHook((void*)0x6fe810, (void*)&Hk_Talks, (void**)&o_Talks, "conversations"); GameCodeHook((void*)0x6fecd0, (void*)&Hk_TalksToo, (void**)&o_TalksToo, "conversations"); GameCodeHook((void*)0x765e40, (void*)&Hk_TalkState, (void**)&o_TalkState, "conversations"); GameCodeHook((void*)0x6f99e0, (void*)&Hk_LastWord, (void**)&o_LastWord, "conversations"); GameCodeHook((void*)0x8ed680, (void*)&Hk_MoveStill, (void**)&o_MoveStill, "moving without a body"); GameCodeHook((void*)0x69ff10, (void*)&Hk_DrawAim, (void**)&o_DrawAim, "aiming in V.A.T.S."); GameCodeHook((void*)0x7d0570, (void*)&Hk_LoseAim, (void**)&o_LoseAim, "aiming in V.A.T.S."); WriteCall(0x7675d3, 0x825200, (void*)&FindInBody, "the end of a voice"); GameCodeHook((void*)0x64bfb0, (void*)&Hk_LineAgain, (void**)&o_LineAgain, "the line about what you look at, while loading"); WriteCall(0x6cea3e, 0x455190, (void*)&FormToSave, "what is saved"); for (uint32_t at : { 0x6d37d4u, 0x6d3832u, 0x6d391bu }) WriteCall(at, 0x4e8880, (void*)&WorldToSave, "the place in a saved game"); WriteCall(0x5125cb, 0x4e9a10, (void*)&NameOf, "names in the console"); WriteCall(0x5125e4, 0x4e9a10, (void*)&NameOf, "names in the console"); DialogWindow(); }
     if (g_cfg.fixCrashes) GameCodeHook((void*)0x6fb550, (void*)&Hk_Level, (void**)&o_Level, "who is near");
     if (g_cfg.fixZip && GameCodeHook((void*)0xb9bd50, (void*)&Hk_InfInit, (void**)&o_InfInit, "decompression") && GameCodeHook((void*)0xb9d230, (void*)&Hk_InfEnd, (void**)&o_InfEnd, "decompression"))
         GameCodeHook((void*)0xb9be60, (void*)&Hk_Inf, (void**)&o_Inf, "decompression");

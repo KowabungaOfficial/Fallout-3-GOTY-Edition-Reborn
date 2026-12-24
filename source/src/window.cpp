@@ -89,10 +89,12 @@ static void KeepCursor() {
     if (front) { RECT r, c; if (GetWindowRect(s_main, &r) && GetClipCursor(&c) && !EqualRect(&r, &c)) ClipCursor(&r); kept = true; }
     else if (kept) { kept = false; ClipCursor(nullptr); }
 }
+bool g_wantFront = false;      // (tests: "front")
 void WindowFrame() {
     if (g_cfg.fixCrashes) KeepCursor();
     static int left = -1; static DWORD next = 0;
     if (left < 0) { wchar_t v[4]; left = GetEnvironmentVariableW(L"F3R_FRONT", v, 4) ? 12 : 0; SetEnvironmentVariableW(L"F3R_FRONT", nullptr); }
+    if (g_wantFront) { g_wantFront = false; left = 12; }
     if (!left || !s_main || (int)(GetTickCount() - next) < 0) return;
     next = GetTickCount() + 250; --left;
     HWND f = GetForegroundWindow();

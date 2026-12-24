@@ -106,12 +106,17 @@ bool CodeHook(void* target, void* detour, void** orig, const char* what) {
     return true;
 }
 
+// The first instructions of a hooked function are carried out from a copy.
+static uint32_t s_copies[1024]; static int s_copyN = 0;
+bool InCopy(uint32_t a) { for (int i = 0; i < s_copyN; ++i) if (a >= s_copies[i] && a < s_copies[i] + 0x20) return true; return false; }
+
 // A hook on a function of Fallout3.exe itself (this game's Fallout3.exe allows it; every target is checked first by the caller).
 bool GameCodeHook(void* target, void* detour, void** orig, const char* what) {
     if (!target || !InGameImage(target) || !MhReady()) return false;
     MH_STATUS st = MH_CreateHook(target, detour, orig);
     if (st == MH_OK) st = PutIn(target);
     if (st != MH_OK) { Log("Could not hook %s (%s)", what, MH_StatusToString(st)); return false; }
+    if (orig && s_copyN < 1024) s_copies[s_copyN++] = (uint32_t)(uintptr_t)*orig;
     return true;
 }
 

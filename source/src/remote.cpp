@@ -208,6 +208,33 @@ static void ConsoleSay(const std::string& l) {      // what the console would sh
 static std::string AskGame(const std::string& q) {
     if (q.compare(0, 4, "tell") == 0) { ConsoleSay(q.substr(5)); return "\n" + s_heard; }
     std::istringstream is(q); std::string c, a, b, d, e; is >> c >> a >> b >> d >> e; char t[200]; std::string r;
+    if (c == "nulltest") {       // the game's own code is given nothing to work with: rescue.cpp
+        const int x = ((int (__thiscall*)(void*))0x4d3430)(nullptr); return "went on, answer " + std::to_string(x); }
+    if (c == "howmany") {        // howmany <base form, 0: made while playing>: how many of these things are in the player's cell
+        const uint32_t id = strtoul(a.c_str(), nullptr, 16); uint8_t* p = *(uint8_t**)0x107a104; uint8_t* cell = p ? *(uint8_t**)(p + 0x3c) : nullptr; if (!cell) return "no cell"; int n = 0, gone = 0, all = 0; r = "";
+        struct Node { uint8_t* ref; Node* next; }; for (Node* o = (Node*)(cell + 0xac); o; o = o->next) { uint8_t* q = o->ref; if (!q) continue; ++all; uint8_t* base = *(uint8_t**)(q + 0x1c); if (id ? !base || *(uint32_t*)(base + 0xc) != id : *(uint32_t*)(q + 0xc) >> 24 != 0xff) continue; ++n; if (*(uint32_t*)(q + 8) & 0x820) ++gone; if (n <= 12) { snprintf(t, 200, " %08X(%08X,%x)", *(uint32_t*)(q + 0xc), base ? *(uint32_t*)(base + 0xc) : 0, *(uint32_t*)(q + 8)); r += t; } }
+        snprintf(t, 200, "%d of %d, %d of them off:", n, all, gone); return t + r; }
+    if (c == "ash") {            // the piles of ash and goo in every loaded thing's place: whose, and whether he lives
+        extern int g_ashGone; int n = 0, alive = 0, off = 0; r = ""; uint8_t* const* tab = *(uint8_t* const* const*)0x107c0a8; const uint32_t many = *(uint32_t*)0x107c0c4; (void)tab; (void)many;
+        std::vector<uint8_t*> cells; uint8_t* p = *(uint8_t**)0x107a104; uint8_t* own = p ? *(uint8_t**)(p + 0x3c) : nullptr; if (own) cells.push_back(own);
+        for (uint32_t i = 0; tab && i < many; ++i) if (tab[i]) { uint8_t* q = *(uint8_t**)(tab[i] + 0x3c); bool old = !q; for (uint8_t* x : cells) old |= x == q; if (!old) cells.push_back(q); }
+        struct Node { uint8_t* ref; Node* next; }; for (uint8_t* q : cells) for (Node* o = (Node*)(q + 0xac); o; o = o->next) { uint8_t* x = o->ref; if (!x) continue; void* base = *(void**)(x + 0x1c); if (!base || (base != *(void**)0x1071698 && base != *(void**)0x107169c)) continue; ++n; if (*(uint32_t*)(x + 8) & 0x820) ++off;
+            uint8_t* who = ((uint8_t* (__thiscall*)(void*))0x40c8d0)(x + 0x40); if (who && !((char (__thiscall*)(void*, int))(*(void***)who)[0x22c / 4])(who, 0)) ++alive; }
+        snprintf(t, 200, "%d piles in %d places, %d of somebody alive, %d off; taken away so far %d", n, (int)cells.size(), alive, off, g_ashGone); return t; }
+    if (c == "pdrop") {          // pdrop <base form> <how many>: the player drops them, as in the Pip-Boy
+        uint8_t* p = *(uint8_t**)0x107a104; uint8_t* f = ((uint8_t* (__cdecl*)(uint32_t))0x455190)(strtoul(a.c_str(), nullptr, 16)); if (!p || !f) return "no such thing"; float at[3] = {}; ((char (__thiscall*)(void*, void*, float*, int, int))0x785750)(p, f, at, 1, 1);
+        ((void* (__thiscall*)(void*, void*, void*, int, float*, void*))(*(void***)p)[0x3c8 / 4])(p, f, nullptr, atoi(b.c_str()), at, nullptr); snprintf(t, 200, "at %.0f %.0f %.0f", at[0], at[1], at[2]); return t; }
+    if (c == "pick") {           // pick <base form>: the player takes (activates) the first of these things in his cell
+        const uint32_t id = strtoul(a.c_str(), nullptr, 16); uint8_t* p = *(uint8_t**)0x107a104; uint8_t* cell = p ? *(uint8_t**)(p + 0x3c) : nullptr; if (!cell) return "no cell";
+        struct Node { uint8_t* ref; Node* next; }; for (Node* o = (Node*)(cell + 0xac); o; o = o->next) { uint8_t* r = o->ref; uint8_t* base = r ? *(uint8_t**)(r + 0x1c) : nullptr; if (!base || *(uint32_t*)(base + 0xc) != id || (*(uint32_t*)(r + 8) & 0x820)) continue;
+            const bool ok = ((char (__thiscall*)(void*, void*, int, int, int))0x4ee000)(r, p, 0, 0, 1) != 0; return ok ? "taken" : "not taken"; }
+        return "none here"; }
+    if (c == "ropen" || c == "rclick") {      // ropen <n>: the Repair window for the n-th entry of the Pip-Boy's list; rclick <0/1>: its first other entry is clicked, 1: with none chosen
+        auto menu = [](uint32_t id) { uint8_t* m = ((uint8_t* (__cdecl*)(uint32_t))0xbeaf00)(id); return m ? ((uint8_t* (__thiscall*)(void*))0xbeab90)(m) : nullptr; };
+        struct Item { uint8_t *tile, *data; }; struct Node { Item* it; Node* next; }; uint8_t* m = menu(c == "ropen" ? 0x3ea : 0x40b); if (!m) return "no such menu"; int n = 0;
+        if (c == "ropen") { for (Node* o = (Node*)(m + 0x98); o; o = o->next) if (o->it && n++ == atoi(a.c_str())) { *(uint8_t**)0x1076864 = o->it->data; ((void (__cdecl*)(void*))0x672d90)(o->it->data); return "open"; } return "only " + std::to_string(n); }
+        uint8_t* pick = nullptr; for (Node* o = (Node*)(m + 0x60); o; o = o->next) if (o->it) { ++n; if (!pick && o->it->data != *(uint8_t**)0x1076eec) pick = o->it->tile; } if (!pick) return "nothing to repair with, " + std::to_string(n);
+        *(uint8_t**)(m + 0x6c) = atoi(a.c_str()) ? nullptr : pick; ((void (__thiscall*)(void*, int, void*))(*(void***)m)[3])(m, 0xe, pick); return "clicked, before: " + std::to_string(n); }
     if (c == "mclick") {         // mclick <menu's class, hexadecimal> <button>
         uint8_t* m = ((uint8_t* (__cdecl*)(uint32_t))0xbeaf00)(strtoul(a.c_str(), nullptr, 16)); if (m) m = ((uint8_t* (__thiscall*)(void*))0xbeab90)(m); if (!m) return "no such menu";
         ((void (__thiscall*)(void*, int, void*))(*(void***)m)[3])(m, atoi(b.c_str()), nullptr); return "pressed"; }
@@ -240,6 +267,9 @@ void RemoteGameTick() { { void HeapTick(), PlayerTick(); HeapTick(); PlayerTick(
     if (!s_csOk) return;
     EnterCriticalSection(&s_cs); std::string l; if (!s_console.empty()) { l = s_console.front(); s_console.pop_front(); } LeaveCriticalSection(&s_cs);
     if (!l.empty() && l[0] == '@') { s_answer = AskGame(l.substr(1)); MemoryBarrier(); s_answered = true; return; }
+    if (!l.empty() && l[0] == '#') {     // "#<reference> <command>": as if it had been clicked in the console
+        uint8_t* ref = ((uint8_t* (__cdecl*)(uint32_t))0x455190)(strtoul(l.c_str() + 1, nullptr, 16)); void** sel = (void**)(*(uint8_t**)0x1075b24 + 0xf0), *was = *sel;
+        if (ref) { *sel = ref; Log("Console: %s -> %d", l.c_str(), ConsoleRun(l.c_str() + 10)); *sel = was; } return; }
     if (!l.empty()) Log("Console: %s -> %d", l.c_str(), ConsoleRun(l.c_str()));
 }
 static void Shot(FILE* f, int kind) { InterlockedExchange(&g_shotWanted, kind); for (int i = 0; i < 100 && g_shotWanted; ++i) Sleep(50); fprintf(f, g_shotWanted ? "no frame\n" : "saved\n"); }
@@ -309,7 +339,7 @@ static void Run(FILE* f, const std::string& line) {
         fprintf(f, ok ? "updated\n" : "update failed %lu\n", GetLastError());
         if (ok) { fflush(f); RestartGame(); }
     }
-    else if (c == "talk" || c == "ask" || c == "perk" || c == "tell" || c == "mclick") { s_answered = false; EnterCriticalSection(&s_cs); s_console.push_back("@" + line); LeaveCriticalSection(&s_cs); for (int i = 0; i < 300 && !s_answered; ++i) Sleep(10); fprintf(f, "  %s\n", s_answered ? s_answer.c_str() : "no answer"); }
+    else if (c == "talk" || c == "ask" || c == "perk" || c == "tell" || c == "mclick" || c == "ropen" || c == "rclick" || c == "pdrop" || c == "ash" || c == "pick" || c == "howmany" || c == "nulltest") { s_answered = false; EnterCriticalSection(&s_cs); s_console.push_back("@" + line); LeaveCriticalSection(&s_cs); for (int i = 0; i < 300 && !s_answered; ++i) Sleep(10); fprintf(f, "  %s\n", s_answered ? s_answer.c_str() : "no answer"); }
     else if (c == "restart") RestartGame();
     else if (c == "fixes") { void FixesReport(FILE*); FixesReport(f); }
     else if (c == "oldzlib") { extern int g_oldZlib; is >> g_oldZlib; }
@@ -375,7 +405,7 @@ static void Run(FILE* f, const std::string& line) {
         extern int TaaRefReset(); g_taaRef = 0; Sleep(30); g_taaRef = 64; TaaRefReset(); Sleep(900);
         snprintf(g_shotName, sizeof(g_shotName), "%s_b", n.c_str()); Shot(f, 2); g_taaRef = 0; g_dbgFreeze = false;
     }
-    else if (c == "chain") { std::string n; is >> n; wchar_t w[64]; MultiByteToWideChar(CP_ACP, 0, n.c_str(), -1, w, 64); if (MoveFileExW((g_modDir + w).c_str(), (g_modDir + L"cmd.txt").c_str(), MOVEFILE_REPLACE_EXISTING)) RestartGame(); else fprintf(f, "no such file\n"); }
+    else if (c == "chain") { if (FILE* a = _wfopen((g_modDir + L"Fallout3Reborn.log").c_str(), L"rb")) { if (FILE* b = _wfopen((g_modDir + L"log-all.txt").c_str(), L"ab")) { char t[4096]; size_t n; while ((n = fread(t, 1, sizeof t, a)) > 0) fwrite(t, 1, n, b); fclose(b); } fclose(a); } std::string n; is >> n; wchar_t w[64]; MultiByteToWideChar(CP_ACP, 0, n.c_str(), -1, w, 64); if (MoveFileExW((g_modDir + w).c_str(), (g_modDir + L"cmd.txt").c_str(), MOVEFILE_REPLACE_EXISTING)) RestartGame(); else fprintf(f, "no such file\n"); }
     else if (c == "fresh") { SetEnvironmentVariableW(L"F3R_FRESH", L"1"); RestartGame(); }
     else if (c == "looks") { int v = 1; is >> v; SettingsLook(v); PatchesUpdate(); fprintf(f, "look now %d\n", SettingsLookNow()); }
     else if (c == "shot") { std::string n; is >> n; snprintf(g_shotName, sizeof(g_shotName), "%s", n.c_str()); Shot(f, 1); }
@@ -390,7 +420,7 @@ static void Run(FILE* f, const std::string& line) {
     }
     else if (c == "each") {      // each <console command>: for everyone who is near
         std::string r; std::getline(is, r); uint8_t* const* a = *(uint8_t* const* const*)0x107c0a8; const uint32_t n = *(uint32_t*)0x107c0c4; int k = 0;
-        for (uint32_t i = 0; a && i < n && i < 500; ++i) { const uint8_t* q = a[i]; uint32_t vt; if (!q || q == *(uint8_t**)0x107a104 || !ReadMem((uint32_t)(uintptr_t)q, &vt, 4) || *(const int*)(q + 0xfc) == 2) continue; char b[200]; snprintf(b, sizeof b, "%x.%s", *(const uint32_t*)(q + 0xc), r.c_str() + (r[0] == ' ')); EnterCriticalSection(&s_cs); s_console.push_back(b); LeaveCriticalSection(&s_cs); ++k; }
+        for (uint32_t i = 0; a && i < n && i < 500; ++i) { const uint8_t* q = a[i]; uint32_t vt; if (!q || q == *(uint8_t**)0x107a104 || !ReadMem((uint32_t)(uintptr_t)q, &vt, 4) || *(const int*)(q + 0xfc) == 2) continue; char b[200]; snprintf(b, sizeof b, "#%08x %s", *(const uint32_t*)(q + 0xc), r.c_str() + (r[0] == ' ')); EnterCriticalSection(&s_cs); s_console.push_back(b); LeaveCriticalSection(&s_cs); ++k; }
         fprintf(f, "%d\n", k);
     }
     else if (c == "blocks") {    // blocks <seconds>: how long people keep their guard up
@@ -411,6 +441,7 @@ static void Run(FILE* f, const std::string& line) {
     else if (c == "stack") DumpStacks(f, 0, 400);
     else if (c == "wait") { int ms = 0; is >> ms; Sleep(ms); }
     else if (c == "fps") { int ms = 2000; is >> ms; InterlockedExchange(&g_remoteFrames, 0); Sleep(ms); fprintf(f, "%.1f fps\n", g_remoteFrames * 1000.0 / ms); }
+    else if (c == "front") { extern bool g_wantFront; g_wantFront = true; Sleep(1500); }     // keys only reach a game that is in front
     else if (c == "set") { std::string k, v; is >> k >> v; fprintf(f, SettingsSet(k.c_str(), v.c_str()) ? "ok\n" : "unknown key\n"); PatchesUpdate(); }
     else if (c == "save") SettingsSave();
     else if (c == "taaref") { int n = 0; is >> n; g_taaRef = 0; Sleep(60); g_taaRef = n; if (n) { extern int TaaRefReset(); TaaRefReset(); } }
@@ -419,7 +450,9 @@ static void Run(FILE* f, const std::string& line) {
     else if (c == "menu") {     // until the main menu is there
         Sleep(12000);
     } else if (c == "world") {  // until the world is up and running
-        extern volatile int g_worldRun; int n = 60; is >> n; const DWORD t0 = timeGetTime(); Sleep(600); int i = 0; for (; i < 4500 && g_worldRun < n; ++i) Sleep(10); if (i >= 4500) fprintf(f, "no world\n"); else { const DWORD ms = timeGetTime() - t0; fprintf(f, "after %lu ms\n", ms); char b[32]; snprintf(b, 32, "%lu", ms); Note(b); }
+        extern volatile int g_worldRun; int n = 60; is >> n; const DWORD t0 = timeGetTime(); Sleep(600); int i = 0; uint32_t was = 0; int turn = 0; for (; i < 4500 && g_worldRun < n; ++i) { Sleep(10); if (i % 60 != 59 || g_worldRun) continue;
+            uint8_t* im = *(uint8_t**)0x1075b24; const uint32_t top = im ? ((uint32_t (__thiscall*)(void*))0x61e200)(im) : 0; turn = top == was ? turn + 1 : 0; was = top; if (top < 0x3e8 && i % 300 != 299) continue;
+            static const char* kTry[] = {"tab", "x", "tab", "x"}; if (!turn) fprintf(f, "  menu %x\n", top); const char* key = top == 0x3f5 ? "esc" : top == 0x3e9 || top == 0x423 || top == 0x3f6 || top == 0x3f0 ? "e" : kTry[turn % 4]; const int k = Dik(key); RemoteKeySet(k, true); Sleep(80); RemoteKeySet(k, false); Sleep(250); }     // (a menu left open is closed) if (i >= 4500) fprintf(f, "no world\n"); else { const DWORD ms = timeGetTime() - t0; fprintf(f, "after %lu ms\n", ms); char b[32]; snprintf(b, 32, "%lu", ms); Note(b); }
     } else if (c == "cfg") {    // cfg: all of the engine's settings; cfg <part of a name>; cfg <name> <value>
         static const struct { const char* n; uint32_t a; int k; } kCfg[] = {
 #include "cfg_names.inc"
@@ -453,6 +486,7 @@ static void Run(FILE* f, const std::string& line) {
     else if (c == "click") { int b = 1; is >> b; s_mb = b; Sleep(90); s_mb = 0; Sleep(60); }
     else if (c == "wheel") { int z = -120; is >> z; s_mz += z; Sleep(60); }
     else if (c == "con") { std::string r; std::getline(is, r); while (!r.empty() && r[0] == ' ') r.erase(0, 1); EnterCriticalSection(&s_cs); s_console.push_back(r); LeaveCriticalSection(&s_cs); Sleep(120); }
+    else if (c == "q") { std::string r; std::getline(is, r); while (!r.empty() && r[0] == ' ') r.erase(0, 1); EnterCriticalSection(&s_cs); s_console.push_back(r); LeaveCriticalSection(&s_cs); Sleep(15); }      // like con, without waiting
     else if (c == "sun") { extern int g_sunLog; g_sunLog = 1; extern float g_sunLight[3]; fprintf(f, "light from everywhere %.3f, sun %.3f, ratio used %.2f\n", g_sunLight[0], g_sunLight[1], g_sunLight[2]); }
     else if (c == "turn") { float z = 0, x = 0; is >> z >> x; s_turnZ = z; s_turnX = x; }
     else if (c == "cams") { CamLogNow(); Sleep(200); }
@@ -541,6 +575,12 @@ static void Run(FILE* f, const std::string& line) {
     else if (c == "track") { void TrackCommand(FILE*); TrackCommand(f); }
     else if (c == "exit") TerminateProcess(GetCurrentProcess(), 0);
     else if (c == "poolbreak") { void PoolBreak(FILE*, uint32_t, uint32_t); uint32_t size = 0x1c, link = 0; is >> std::hex >> size >> link >> std::dec; PoolBreak(f, size, link); }      // poolbreak <size> <link>, hexadecimal
+    else if (c == "rescue") { void RescueList(FILE*); void RescueForget(); std::string w; is >> w; RescueList(f); if (w == "forget") RescueForget(); }
+    else if (c == "inject") { void RescueInject(FILE*, uint32_t, int, int); std::string a; int purge = 0, every = 0; is >> a >> purge >> every; RescueInject(f, strtoul(a.c_str(), nullptr, 16), purge, every); }     // inject <function> <bytes it takes off the stack> <every so many calls it answers 0; 0: never>
+    else if (c == "timefn") { void RescueTime(FILE*, uint32_t, int); std::string a; int ms = 3000; is >> a >> ms; RescueTime(f, strtoul(a.c_str(), nullptr, 16), ms); }     // timefn <function without arguments on the stack> <ms>
+    else if (c == "mods") {     // mods <part of a name>: the DLLs that are loaded
+        std::string w; is >> w; HMODULE m[1024]; DWORD n = 0; if (EnumProcessModules(GetCurrentProcess(), m, sizeof m, &n)) for (DWORD i = 0; i < n / sizeof(HMODULE) && i < 1024; ++i) { char b[MAX_PATH] = ""; GetModuleFileNameA(m[i], b, MAX_PATH); std::string l = b; for (char& ch : l) ch = (char)tolower(ch); if (w.empty() || l.find(w) != std::string::npos) fprintf(f, "  %s\n", b); }
+    }
     else if (c == "turns") TurnsReport(f);      // how often the loading picture and the main thread met
     else if (c == "threads") { int ms = 3000; is >> ms; Threads(f, ms); }
     else if (c == "samp") { int ms = 3000; DWORD id = 0; std::string n = "samp.bin"; is >> ms >> id >> n; Samples(f, ms, id, n); }
@@ -594,6 +634,7 @@ static DWORD WINAPI Watch(LPVOID) {
 static DWORD WINAPI Thread(LPVOID) {
     std::wstring cmd = g_modDir + L"cmd.txt", out = g_modDir + L"out.txt";
     CopyFileW(out.c_str(), (g_modDir + L"out-before.txt").c_str(), FALSE);
+    if (FILE* a = _wfopen(out.c_str(), L"rb")) { if (FILE* b = _wfopen((g_modDir + L"out-all.txt").c_str(), L"ab")) { char t[4096]; size_t n; while ((n = fread(t, 1, sizeof t, a)) > 0) fwrite(t, 1, n, b); fputs("--------\n", b); fclose(b); } fclose(a); }
     for (;;) {
         Sleep(150);
         FILE* c = _wfopen(cmd.c_str(), L"rb");

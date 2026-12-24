@@ -87,10 +87,12 @@ HRESULT WINAPI Hk_From(void* dev, LPCVOID d, UINT n, void** t) {
     float ref; if (!d || n < 1000 || !s_path || !g_cfg.fixGrass || !(ref = Plant(s_path))) return o_From(dev, d, n, t);
     const uint8_t* b = (const uint8_t*)d; const bool five = !memcmp(b + 84, "DXT5", 4);
     if (memcmp(b, "DDS ", 4) || (!five && memcmp(b + 84, "DXT3", 4)) || (b[113] & 2)) return o_From(dev, d, n, t);        // (no cube maps)
+    const uint32_t w = *(const uint32_t*)(b + 16), h = *(const uint32_t*)(b + 12); if (!w || !h || w > 8192 || h > 8192 || (w & (w - 1)) || (h & (h - 1))) return o_From(dev, d, n, t);      // (another mod's picture of an odd size)
     // Done once for each picture: the game reads them again in every other place. (Known by its first part and size: 8 MB in all.)
     static std::mutex mx; static std::map<uint32_t, std::vector<uint8_t>> done; uint32_t key = 2166136261u ^ n; const UINT step = std::max(1u, n / 4096); for (UINT i = 0; i < n; i += step) key = (key ^ b[i]) * 16777619u;
     std::lock_guard<std::mutex> l(mx); auto& c = done[key];
-    if (c.size() != n) { c.assign(b, b + n); const DWORD t0 = GetTickCount(); Whole(c.data(), n, five, ref); Log("%s: whole to its tips, %d dots left out (%lu ms)", s_path, s_dots, GetTickCount() - t0); }
+    if (c.size() != n) try { c.assign(b, b + n); const DWORD t0 = GetTickCount(); Whole(c.data(), n, five, ref); Log("%s: whole to its tips, %d dots left out (%lu ms)", s_path, s_dots, GetTickCount() - t0); }
+    catch (...) { std::vector<uint8_t>().swap(c); return o_From(dev, d, n, t); }                                          // no memory left: as it is
     return o_From(dev, c.data(), n, t);
 }
 }

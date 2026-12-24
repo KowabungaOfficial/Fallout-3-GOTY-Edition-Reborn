@@ -14,17 +14,12 @@ static void DescribeAddress(void* a, char* out, size_t n) {
 }
 
 void (*g_crashMore)(const CONTEXT*) = nullptr;       // for tests (heap.cpp): whose memory it was
-static LONG CALLBACK VectoredHandler(EXCEPTION_POINTERS* ep) {
-    DWORD code = ep->ExceptionRecord->ExceptionCode;
-    // only real faults; ignore C++ exceptions, debugger messages and thread naming
-    if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_STACK_OVERFLOW &&
-        code != EXCEPTION_INT_DIVIDE_BY_ZERO && code != EXCEPTION_PRIV_INSTRUCTION && code != 0xC0000409 /*stack buffer overrun*/)
-        return EXCEPTION_CONTINUE_SEARCH;
-    if (s_exceptions++ >= 12) return EXCEPTION_CONTINUE_SEARCH;
+void CrashReport(EXCEPTION_POINTERS* ep, const char* what) {
+    const DWORD code = ep->ExceptionRecord->ExceptionCode;
     char where[300]; DescribeAddress(ep->ExceptionRecord->ExceptionAddress, where, sizeof(where));
     CONTEXT* c = ep->ContextRecord;
-    Log("EXCEPTION 0x%08lX at %s (info %p %p) eax=%08lX ebx=%08lX ecx=%08lX edx=%08lX esi=%08lX edi=%08lX ebp=%08lX esp=%08lX",
-        code, where,
+    Log("%s 0x%08lX at %s (info %p %p) eax=%08lX ebx=%08lX ecx=%08lX edx=%08lX esi=%08lX edi=%08lX ebp=%08lX esp=%08lX",
+        what, code, where,
         ep->ExceptionRecord->NumberParameters > 0 ? (void*)ep->ExceptionRecord->ExceptionInformation[0] : nullptr,
         ep->ExceptionRecord->NumberParameters > 1 ? (void*)ep->ExceptionRecord->ExceptionInformation[1] : nullptr,
         c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi, c->Ebp, c->Esp);
@@ -41,6 +36,14 @@ static LONG CALLBACK VectoredHandler(EXCEPTION_POINTERS* ep) {
         len += snprintf(line + len, sizeof line - len, " %s", w); ++shown; if (len > sizeof line - 80) break;
     }
     Log("    stack:%s", line); if (g_crashMore) g_crashMore(c);
+}
+static LONG CALLBACK VectoredHandler(EXCEPTION_POINTERS* ep) {
+    DWORD code = ep->ExceptionRecord->ExceptionCode;
+    // only real faults; ignore C++ exceptions, debugger messages and thread naming
+    if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_STACK_OVERFLOW &&
+        code != EXCEPTION_INT_DIVIDE_BY_ZERO && code != EXCEPTION_PRIV_INSTRUCTION && code != 0xC0000409 /*stack buffer overrun*/ && code != 0xC0000374 /*heap*/ && code != 0xC0000602 /*fail fast*/)
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (s_exceptions++ < 12) CrashReport(ep, "EXCEPTION");
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -93,11 +96,12 @@ static HMODULE WINAPI Hk_LoadLibraryW(LPCWSTR n) {
     return m;
 }
 
+void RescueInstall();
 void DiagInstall() {
     static bool done = false;
     if (done) return;
     done = true;
-    AddVectoredExceptionHandler(1, VectoredHandler);
+    AddVectoredExceptionHandler(1, VectoredHandler); RescueInstall();
     ApiHook(L"kernel32.dll", "ExitProcess", (void*)&Hk_ExitProcess, (void**)&o_ExitProcess);
     ApiHook(L"kernel32.dll", "TerminateProcess", (void*)&Hk_TerminateProcess, (void**)&o_TerminateProcess);
     ApiHook(L"user32.dll", "MessageBoxA", (void*)&Hk_MessageBoxA, (void**)&o_MessageBoxA);

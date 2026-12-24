@@ -45,7 +45,7 @@ static void (__cdecl* o_Picture)();
 static void __cdecl Hk_Picture() {
     const bool main = GetCurrentThreadId() == s_main; if (!main) s_drawer = GetCurrentThreadId();
     uint8_t* r = *(uint8_t**)0x108f048; IDirect3DDevice9* d = r ? *(IDirect3DDevice9**)(r + 0x288) : nullptr;
-    if (s_off) { if (!main) s_picture = 1; o_Picture(); if (!main) { s_picture = 0; ++s_drawn; } return; }
+    if (s_off || !r) { if (!main) s_picture = 1; o_Picture(); if (!main) { s_picture = 0; ++s_drawn; } return; }
     if (d && d->TestCooperativeLevel() != D3D_OK) { InterlockedIncrement(&s_left); if (!main) Sleep(20); return; }      // fullscreen, and the player went to another window: there is nothing to draw on
     if (main) { EnterCriticalSection(&s_turn); o_Picture(); LeaveCriticalSection(&s_turn); return; }
     if (!TryEnterCriticalSection(&s_turn)) { InterlockedIncrement(&s_left); return; }

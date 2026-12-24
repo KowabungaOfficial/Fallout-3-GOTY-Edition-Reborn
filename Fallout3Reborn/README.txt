@@ -1,4 +1,4 @@
-Fallout 3 GOTY Edition Reborn 1.10
+Fallout 3 GOTY Edition Reborn 1.11
 ==================================
 
 Modern PC fixes and options for Fallout 3 (GOG, Game of the Year Edition,
@@ -316,6 +316,43 @@ Fixes
     in the game's own Load list. It is loaded like any other save. The copies
     of the autosave that versions 1.00 to 1.05 made count as backups now.
     (Camera page, Save Backups, turns this off)
+  - Crash Guard (Camera page, on as it comes). Most crashes of this game are
+    one and the same mistake: it goes on working with something that is gone
+    by then, a person, a weapon, a line of a list. The guard steps in for just
+    that moment. What is read there is nothing, what is written there goes
+    nowhere, and the game goes on. A line on the screen tells you once; save
+    under a new name then and restart the game soon. What happened stands in
+    Fallout3Reborn.log. In a test that made parts of the game fail at random,
+    it caught 257 crashes in one session before one came that it could not
+    catch. It can not help when memory is damaged or used up, or when the
+    graphics driver fails
+  - Causes of crashes found with it and put right:
+    - somebody is taken away by a script while he talks to you (the
+      conversation ends now), while V.A.T.S. aims at him (it takes the next
+      one), or just when his voice ends
+    - a script runs in a place while the thing it belongs to is taken away
+    - somebody comes back to life and is moved before he has a body
+    - the movements of a thing are stopped that has none
+    - a click on a line that is no longer in the Repair window or among the
+      notes: repairing one thing after the other, fast
+    - "activate" in the console for a thing that talks but is nobody
+    - a dead creature lies in the water of a cave and is taken away: the
+      water kept a list of its body's parts and went on asking for them
+    - every save and autosave, once somebody had been turned to ash in a
+      small place of The Pitt: the engine forgets that place behind you,
+      and then did not know where the pile lies
+    - a game is loaded (quickload) while you look at a pile of ash
+  - Where people come back some days after their death, the piles of ash and
+    goo they had become stayed on the ground for good, one more with every
+    death by an energy weapon, and opening one led to the living. A pile goes
+    when its owner returns; in old saves they go on the next return, too
+  - More than 32,767 caps or rounds dropped at once came back as fewer: a pile
+    counts no further than that. They fall in several piles
+  - The game did not start ("Bad Adapter Number") when its settings still named
+    a second screen that is gone
+  - Windows 11: since the update KB5124010 games that play MP3 music through
+    DirectShow can crash on Windows' own AC-3 decoder. The mod keeps it out of
+    the game, which has no use for it
   - No mouse acceleration; the menus' cursor is as fast up and down as to the
     sides
   - Radios and other muffled sounds are not made quieter on top (Audio page,

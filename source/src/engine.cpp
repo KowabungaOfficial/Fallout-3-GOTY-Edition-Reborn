@@ -301,6 +301,10 @@ static void LoadingPicture() {
 }
 static uint32_t __cdecl Hk_LauncherCheck() {
     Log("The game's settings are read; the mod's go in");
+    // The screen the launcher once chose, by number: with one screen less, or another card, the game crashes at the start. The
+    // mod's window is on the main screen, and that is number 0.
+    if (char v[8]; g_cfg.dbgRemote && GetEnvironmentVariableA("F3R_SCREEN", v, 8)) At<int>(0x106f8b4) = atoi(v);     // (tests)
+    if (int& screen = At<int>(0x106f8b4)) { Log("Screen %d of an older setup: the main one instead", screen); screen = 0; }
     EngineApply(true);
     HooksTogether(true); EngineInstall(); HooksTogether(false);
     LoadingPicture();
