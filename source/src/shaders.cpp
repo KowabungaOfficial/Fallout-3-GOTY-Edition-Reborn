@@ -154,6 +154,7 @@ static std::string SurfText(IDirect3DSurface9* s) {
     char fm[8] = {}; if ((DWORD)d.Format > 0xffff) memcpy(fm, &d.Format, 4); else snprintf(fm, 8, "%d", (int)d.Format);
     snprintf(b, sizeof(b), "%ux%u/%s/%p", d.Width, d.Height, fm, s); return b;
 }
+std::string AuditName(void* t);
 static void ListDraw(IDirect3DDevice9* d, UINT tris) {
     DWORD ab = 0, sb = 0, db = 0, z = 0, zw = 0, at = 0, st = 0, cw = 0;
     d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab); d->GetRenderState(D3DRS_SRCBLEND, &sb); d->GetRenderState(D3DRS_DESTBLEND, &db); d->GetRenderState(D3DRS_ZENABLE, &z);
@@ -162,6 +163,7 @@ static void ListDraw(IDirect3DDevice9* d, UINT tris) {
     if (cw != 15) n += snprintf(b + n, sizeof(b) - n, "%lu", cw);
     { DWORD zf = 0, bi = 0, sl = 0; float f1, f2; d->GetRenderState(D3DRS_ZFUNC, &zf); d->GetRenderState(D3DRS_DEPTHBIAS, &bi); d->GetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, &sl); memcpy(&f1, &bi, 4); memcpy(&f2, &sl, 4); n += snprintf(b + n, sizeof(b) - n, " f%lu", zf); if (f1 != 0 || f2 != 0) n += snprintf(b + n, sizeof(b) - n, " bias %g %g", f1, f2); }
     if (ab) n += snprintf(b + n, sizeof(b) - n, " blend %lu/%lu", sb, db);
+    { IDirect3DBaseTexture9* t = nullptr; d->GetTexture(0, &t); if (t) { t->Release(); n += snprintf(b + n, sizeof(b) - n, " [%.90s]", AuditName(t).c_str()); } }
     if (s_curPs->compare(0, 2, "IS") == 0) for (DWORD i = 0; i < 5; ++i) {
         IDirect3DBaseTexture9* t = nullptr; d->GetTexture(i, &t); if (!t) continue;
         if (t->GetType() == D3DRTYPE_TEXTURE) { D3DSURFACE_DESC sd; ((IDirect3DTexture9*)t)->GetLevelDesc(0, &sd); IDirect3DSurface9* sf = nullptr; ((IDirect3DTexture9*)t)->GetSurfaceLevel(0, &sf); n += snprintf(b + n, sizeof(b) - n, " s%lu=%ux%u/%d/%p", i, sd.Width, sd.Height, (int)sd.Format, sf); if (sf) sf->Release(); }
@@ -220,11 +222,13 @@ void TurnedCamera(IDirect3DDevice9* d, const float* fr) {
     if (*(const uint8_t*)(fr + 6) || f <= n) { c[0] = 1; c[1] = 0; c[2] = -1; } else { c[0] = -n / (f - n); c[1] = n * f / (f - n); c[2] = 0; }
     if (s_tNow) TurnedConst(d);
 }
+static bool s_aTest = false;
 static HRESULT WINAPI Hk_SetRS(IDirect3DDevice9* d, D3DRENDERSTATETYPE t, DWORD v) {
     if (!g_modDraw) {
         if (t == D3DRS_ZFUNC) { s_zf = v; if (s_tNow) v = TurnFunc(v); }
         else if (t == D3DRS_DEPTHBIAS) { s_bias = v; if (s_tNow) v = Minus(v); }
         else if (t == D3DRS_SLOPESCALEDEPTHBIAS) { s_slope = v; if (s_tNow) v = Minus(v); }
+        else if (t == D3DRS_ALPHATESTENABLE) s_aTest = v != 0;
     }
     return o_SetRS(d, t, v);
 }
@@ -553,11 +557,66 @@ static IDirect3DPixelShader9* TileShader(IDirect3DDevice9* d, int kind) {
     if (!g_usingDxvk && kind) return nullptr;
     return s_tile[kind];
 }
+// Holes cut into surfaces: broken concrete, torn metal, fences, litter. Most of these pictures (DXT1) keep black in their holes; where
+// the graphics card blends a point of the surface with one of a hole the edge turns black, and as anything above "nothing" was drawn,
+// it ran along the points of the picture in steps. Drawn with such a picture, the shader gets the black taken out of the blend again
+// (it is exactly the share that is missing), and near by it cuts in the middle between surface and hole: an even line.
+static std::vector<DWORD> CutClean(const DWORD* c) {
+    std::vector<DWORD> o; const DWORD ver = c[0]; if (ver < 0xffff0200) return o;
+    auto type = [](DWORD t) { return ((t >> 28) & 7) | ((t >> 8) & 0x18); }; auto num = [](DWORD t) { return t & 0x7ff; };
+    int temps = -1, base = 0, after = -1, reg = -1; uint32_t consts = 0; size_t n = 1;
+    while (c[n] != 0xffff && n < 8192) {                       // what it uses
+        const DWORD op = c[n]; if ((op & 0xffff) == 0xfffe) {
+            const uint32_t len = (op >> 16) & 0x7fff;
+            if (len > 7 && c[n + 1] == MAKEFOURCC('C', 'T', 'A', 'B')) { const uint8_t* b = (const uint8_t*)&c[n + 2]; const uint32_t* h = (const uint32_t*)b; for (uint32_t k = 0; k < h[3]; ++k) { const uint8_t* e = b + h[4] + k * 20; if (*(const uint16_t*)(e + 4) == 3 && *(const uint16_t*)(e + 6) == 0) base = !strcmp((const char*)b + *(const uint32_t*)e, "BaseMap"); } }
+            n += 1 + len; continue;
+        }
+        const int len = (op >> 24) & 15, code = op & 0xffff;
+        for (int i = 1; i <= len; ++i) { if ((code == 0x51 && i > 1) || (code == 0x1f && i == 1)) continue; const DWORD t = c[n + i]; if (!(t & 0x80000000)) continue; if (type(t) == 0) temps = std::max(temps, (int)num(t)); if (type(t) == 2 && num(t) < 32) consts |= 1u << num(t); }
+        if (code == 0x42 && len == 3 && after < 0 && type(c[n + 3]) == 10 && num(c[n + 3]) == 0 && type(c[n + 1]) == 0 && ((c[n + 1] >> 16) & 15) == 15) { reg = num(c[n + 1]); after = (int)n; }
+        n += 1 + len;
+    }
+    int k = 31; while (k >= 0 && consts >> k & 1) --k;
+    if (!base || after < 0 || k < 0 || temps + 1 > (ver == 0xffff0200 ? 11 : 31)) return o;
+    const DWORD T = temps + 1, R = reg, C = 0xa0000000u | k; const auto f = [](float v) { DWORD u; memcpy(&u, &v, 4); return u; };
+    const auto dst = [](DWORD r, DWORD m) { return 0x80000000u | r | m << 16; }; const auto src = [](DWORD r, DWORD sw) { return 0x80000000u | r | sw << 16; }; const auto con = [&](DWORD sw) { return C | sw << 16; };
+    constexpr DWORD X = 0, Y = 0x55, Z = 0xaa, W = 0xff, ALL = 0xe4, NEG = 0x01000000, SAT = 0x100000;
+    size_t i = 1; while ((c[i] & 0xffff) == 0xfffe) i += 1 + ((c[i] >> 16) & 0x7fff);
+    o.assign(c, c + i); o.insert(o.end(), {0x05000051, 0xa00f0000u | k, f(.4f), f(1.5f), f(1 / 255.f), f(0)});
+    o.insert(o.end(), c + i, c + after + 4);
+    const bool slope = ver != 0xffff0200;                      // how fast the surface changes to a hole here: far away the old cut stays
+    if (slope) o.insert(o.end(), {0x0200005b, dst(T, 1), src(R, W), 0x0200005c, dst(T, 2), src(R, W), 0x02000023, dst(T, 3), src(T, ALL), 0x03000002, dst(T, 1), src(T, X), src(T, Y),
+        0x03000002, dst(T, 1) | SAT, src(T, X) | NEG, con(Y), 0x03000005, dst(T, 1), src(T, X), con(X)});
+    else o.insert(o.end(), {0x02000001, dst(T, 1), con(X)});
+    o.insert(o.end(), {0x03000002, dst(T, 1), src(R, W), src(T, X) | NEG, 0x0300000b, dst(T, 2), src(R, W), con(Z), 0x02000006, dst(T, 4), src(T, Y), 0x03000005, dst(R, 7), src(R, ALL), src(T, Z),
+        0x04000058, dst(R, 8), src(T, X), src(R, W), con(W)});
+    o.insert(o.end(), c + after + 4, c + n + 1);
+    return o;
+}
+static std::unordered_map<void*, IDirect3DPixelShader9*> s_cut; int g_cutOff = 0, g_cutDraws = 0; static IDirect3DPixelShader9* s_ps0 = nullptr;
+static IDirect3DPixelShader9* CutShader(IDirect3DDevice9* d) {
+    if (g_cutOff || !g_cfg.fixEdges || !s_ps0 || (g_stage != ST_WORLD && g_stage != ST_HANDS) || !g_mainRt) return nullptr;
+    DWORD fn = 0, ref = 0; d->GetRenderState(D3DRS_ALPHAFUNC, &fn); if (fn != D3DCMP_GREATER) return nullptr; d->GetRenderState(D3DRS_ALPHAREF, &ref);
+    IDirect3DBaseTexture9* t = nullptr; d->GetTexture(0, &t); if (!t) return nullptr;
+    D3DSURFACE_DESC sd = {}; const bool dxt1 = t->GetType() == D3DRTYPE_TEXTURE && SUCCEEDED(((IDirect3DTexture9*)t)->GetLevelDesc(0, &sd)) && sd.Format == D3DFMT_DXT1; t->Release(); if (!dxt1) return nullptr;
+    auto it = s_cut.find(s_ps0);
+    if (it == s_cut.end()) {
+        IDirect3DPixelShader9* made = nullptr; UINT n = 0; std::vector<uint8_t> c;
+        if (SUCCEEDED(s_ps0->GetFunction(nullptr, &n)) && n) { c.resize(n + 4); if (SUCCEEDED(s_ps0->GetFunction(c.data(), &n))) {
+            const std::vector<DWORD> t = CutClean((const DWORD*)c.data()); const bool was = g_modDraw; g_modDraw = true;
+            if (!t.empty() && FAILED(d->CreatePixelShader(t.data(), &made))) { made = nullptr; Log("Edges: %s is refused", s_curPs->c_str()); }
+            g_modDraw = was;
+        } }
+        it = s_cut.emplace(s_ps0, made).first; if (g_cfg.dbgRemote) Log("Edges: %s %s (alpha test %lu)", s_curPs->c_str(), made ? "made clean" : "left as it is", ref);
+    }
+    if (it->second) ++g_cutDraws;
+    return it->second;
+}
 struct FxSwap {
     IDirect3DDevice9* d; IDirect3DPixelShader9* old = nullptr; IDirect3DVertexShader9* oldVs = nullptr; bool ao = false;
     explicit FxSwap(IDirect3DDevice9* dev) : d(dev) {
         if (s_passLog && s_curPs && s_curPs->compare(0, 2, "IS") == 0) ++s_passes[*s_curPs];
-        if (s_fx == FX_NONE) return;
+        if (s_fx == FX_NONE) { if (s_aTest) if (IDirect3DPixelShader9* c = CutShader(dev)) { old = s_ps0; old->AddRef(); o_SetPS(d, c); } return; }
         IDirect3DPixelShader9* to = nullptr;
         if (s_fx == FX_SCREEN) {
             if (g_tileOff & 2 || !FxReady(d)) return;
@@ -635,7 +694,7 @@ static HRESULT WINAPI Hk_CreatePS(IDirect3DDevice9* d, const DWORD* fn, IDirect3
         fn = t.data();
     }
     HRESULT hr = o_CreatePS(d, fn, out);
-    if (SUCCEEDED(hr) && out && *out) { s_psFast[Slot(*out)].name = nullptr; if (!g_modDraw) s_ps[*out] = NameOf(fn); }
+    if (SUCCEEDED(hr) && out && *out) { s_psFast[Slot(*out)].name = nullptr; if (!g_modDraw) { s_ps[*out] = NameOf(fn); auto c = s_cut.find(*out); if (c != s_cut.end()) { if (c->second) c->second->Release(); s_cut.erase(c); } } }
     return hr;
 }
 static HRESULT WINAPI Hk_CreateVS(IDirect3DDevice9* d, const DWORD* fn, IDirect3DVertexShader9** out) {
@@ -652,7 +711,7 @@ static HRESULT WINAPI Hk_SetPS(IDirect3DDevice9* d, IDirect3DPixelShader9* p) {
             auto it = p ? s_ps.find(p) : s_ps.end(); e.p = p; e.name = !p ? &kNone : it == s_ps.end() ? &kUnknown : &it->second;
             e.fx = p ? FxOf(*e.name) : FX_NONE; e.water = e.name->compare(0, 5, "WATER") == 0; e.light = e.name->compare(0, 7, "NOLIGHT") == 0;
         }
-        s_curPs = e.name; s_fx = e.fx; s_water = e.water; s_unlit = e.light;
+        s_curPs = e.name; s_fx = e.fx; s_water = e.water; s_unlit = e.light; s_ps0 = p;
     }
     return o_SetPS(d, p);
 }
@@ -776,7 +835,7 @@ void CamLogFrame();
 void ShadersPresent(IDirect3DDevice9* dev) {
     CamLogFrame(); MotionFrame(); ScenePresent(); s_tOver = false; TurnedNow(dev); WaterFrame(); AuditPresent(); SamplersFull(dev, true);
     if (s_list == 2) { if (s_same) fprintf(s_listF, "    x%d %u triangles\n", s_same + 1, s_lineTris); s_same = 0; fclose(s_listF); s_listF = nullptr; s_list = 0; }
-    else if (s_list == 1) { s_listF = _wfopen((g_modDir + L"draws.txt").c_str(), L"w"); s_list = s_listF ? 2 : 0; s_lastLine.clear(); s_same = 0; }
+    else if (s_list == 1) { s_listF = _wfopen((g_modDir + L"draws.txt").c_str(), L"a"); s_list = s_listF ? 2 : 0; s_lastLine.clear(); s_same = 0; }
 }
 // Debug (remote command "gpu"): the graphics card's time for each part of a frame, from time stamps.
 volatile LONG g_gpuProf = 0;                                   // frames still to measure

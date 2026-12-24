@@ -34,7 +34,7 @@ static const Field kFields[] = {
     FI("Controller", mapRT), FI("Controller", mapL3), FI("Controller", mapR3), FI("Gameplay", sprint), FI("Gameplay", sprintKey), FF("Gameplay", sprintSpeed), FI("Gameplay", padSprint), FI("Gameplay", photoKey), FI("Gameplay", weaponKey), FI("Gameplay", lootList), FI("Gameplay", autosave), FI("Gameplay", shoulder), FI("Gameplay", hitMarker),
     FI("Fixes", skipIntro),
     FI("Fixes", skipLauncher), FI("Fixes", saveBackups), FI("Fixes", cursorFix), FI("Fixes", mouseAccel), FI("Fixes", dxvkHud),
-    FI("Fixes", gpuNvidia), FI("Fixes", frameLatency), FI("Fixes", steadyTime), FI("Fixes", fixAudio), FI("Fixes", fixLight), FI("Fixes", fixSaves), FI("Fixes", fixZip), FI("Fixes", fixData), FI("Fixes", fixFlicker), FI("Fixes", fixCrashes),
+    FI("Fixes", gpuNvidia), FI("Fixes", frameLatency), FI("Fixes", steadyTime), FI("Fixes", fixAudio), FI("Fixes", fixLight), FI("Fixes", fixGrass), FI("Fixes", fixEdges), FI("Fixes", fixSaves), FI("Fixes", fixZip), FI("Fixes", fixData), FI("Fixes", fixFlicker), FI("Fixes", fixCrashes),
     FI("Debug", dbgRemote), FI("Debug", dbgPerf), FI("Debug", dbgTaaKeys),
     FI("Debug", dbgFxKeys), FI("Debug", dbgVirtualPad), FI("Debug", dbgPadTest), FI("Debug", dbgPadStyle),
     FI("Debug", dbgGfxProbe), FI("Debug", dbgPassthrough)

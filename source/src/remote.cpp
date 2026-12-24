@@ -527,6 +527,9 @@ static void Run(FILE* f, const std::string& line) {
     else if (c == "plwatch") { void PlayerWatch(FILE*); PlayerWatch(f); }      // plwatch: who exchanges the player's process
     else if (c == "loops") { void LoopsReport(FILE*); extern bool g_dbgOldLoops; int v = -1; is >> v; if (v >= 0) g_dbgOldLoops = !v; LoopsReport(f); }     // loops 0: animations loaded from now on stay as they are in the files
     else if (c == "mapsize") { void LocalMapSize(); extern int g_dbgMap; is >> g_dbgMap; LocalMapSize(); }     // the local map's pictures from now on (0: as set for the screen)
+    else if (c == "taarate") { extern int g_taaRate; is >> g_taaRate; }
+    else if (c == "cutoff") { extern int g_cutOff; is >> g_cutOff; }
+    else if (c == "cuts") { extern int g_cutDraws; g_cutDraws = 0; Sleep(1000); fprintf(f, "draws with clean edges in a second: %d\n", g_cutDraws); }
     else if (c == "tileoff") { extern int g_tileOff; is >> g_tileOff; }      // 1 letters and signs as the game stretches them, 2 the Pip-Boy's glow
     else if (c == "oldpip") { extern bool g_dbgSmallPip; void MenuPictureSize(int); extern int g_bbW; int n = 0; is >> n; g_dbgSmallPip = n; MenuPictureSize(g_bbW); }
     else if (c == "mist") { void MistReport(FILE*); MistReport(f); }

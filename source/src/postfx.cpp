@@ -767,7 +767,7 @@ float4 cK : register(c7);      // colour box (std devs) still, in motion, things
 float4 cC : register(c8);      // least new frame's weight on things that move, the Gaussian's strength still, in motion
 float3 C(float2 uv) { return tex2Dlod(s0, float4(uv, 0, 0)).rgb; }
 float3 H(float2 uv) { return tex2Dlod(s1, float4(uv, 0, 0)).rgb; }
-float4 cU : register(c9);      // the screen's part of the depth picture
+float4 cU : register(c9);      // the screen's part of the depth picture; how places are rounded this frame
 float D(float2 uv) { return NEARNESS(tex2Dlod(s2, float4(uv * cU.xy, 0, 0)).r); }
 float P(float2 uv) { return tex2Dlod(s3, float4(uv, 0, 0)).r; }
 float L(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
@@ -847,10 +847,11 @@ Out main(float2 uv : TEXCOORD0) {
     float then;
     float2 from = Before(uv, held, then);                               // the motion of what was here, too
     float vh = max(vel, length((from - uv) * cPix.zw)), with = 0.0;
-    [branch] if (held > zExp * 1.05 + 5e-6 && length((from - prev) * cPix.zw) > 0.5) {
+    [branch] if (held > zExp * 1.05 + 5e-6 && length((from - prev) * cPix.zw) > 0.02) {
         // What the pixel remembers moves on without it (a branch before the sky). Is it here now? It is if it was where it must
-        // have come from; if not, forget it, or everything that passes leaves its colours behind.
-        float2 at2 = (floor(from * cPix.zw) + 0.5) * p;
+        // have come from; if not, forget it, or everything that passes leaves its colours behind. At 240 frames a second that is a
+        // fraction of a pixel from frame to frame: rounded another way each frame (cU.zw) it still gets there, neither late nor early.
+        float2 at2 = (floor(from * cPix.zw + cU.zw) + 0.5) * p;
         float hb = tex2Dlod(s3, float4(at2, 0, 0)).g;
         if (abs(hb - then) < cK.w * 1.5 * max(hb, 1e-4) && saturate(from.x) == from.x && saturate(from.y) == from.y) {
             float me = floor(tex2Dlod(s6, float4(at2, 0, 0)).a + 0.5); me = fmod(me, 1024.0);
@@ -865,7 +866,9 @@ Out main(float2 uv : TEXCOORD0) {
     // a history read from four pixels of which some showed something else is mostly that
     float2 fr = pd * cPix.zw - 0.5; fr -= floor(fr);
     float bad = dot(float4((1.0 - fr.x) * (1.0 - fr.y), fr.x * (1.0 - fr.y), (1.0 - fr.x) * fr.y, fr.x * fr.y), saturate((df - cK.w) / cK.w));
-    if (bad > 0.3) best = max(best, cK.w * 2.0);
+    // (a rod thinner than a pixel, met once in sixteen frames, has not gone when it is missing in the next one: nothing moves here)
+    float rod = held > zExp * 1.05 + 5e-6 ? (1.0 - was) * (1.0 - ch) * saturate(2.0 - 4.0 * vh) : 0.0;
+    if (bad > 0.3) best = max(best, cK.w * 2.0 * (1.0 - rod));
     float hd = abs(held - zExp) / max(held, 1e-4);
     if (hd < cK.w * 1.5) best *= saturate(vh - 1.0);
     float moved = own < 0.5 && was > 0.5 ? 1.0 : saturate((best - cK.w) / cK.w);      // where it has gone, the history shows it: nothing of that is kept
@@ -881,6 +884,11 @@ Out main(float2 uv : TEXCOORD0) {
     float3 cc = 0.5 * (bmx + bmn), ex = 0.5 * (bmx - bmn) + 0.0001;
     if (with * thin > 0.0) prev = from;
     float3 hs = History(prev); hs = saturate(hs + 0.3 * (hs - H(prev)));               // (read again and again, it would go soft)
+    [branch] if (thin > 0.0) {                                       // with a wide box nothing else keeps that from growing: bright rims under branches
+        float2 b1 = (floor(prev * cPix.zw - 0.5) + 0.5) * p;
+        float3 q0 = tex2Dlod(s6, float4(b1, 0, 0)).rgb, q1 = tex2Dlod(s6, float4(b1 + float2(p.x, 0), 0, 0)).rgb, q2 = tex2Dlod(s6, float4(b1 + float2(0, p.y), 0, 0)).rgb, q3 = tex2Dlod(s6, float4(b1 + p, 0, 0)).rgb;
+        hs = clamp(hs, min(min(q0, q1), min(q2, q3)), max(max(q0, q1), max(q2, q3)));
+    }
     float3 v = ToY(hs) - cc, av = abs(v / ex);
     float m = max(av.x, max(av.y, av.z));
     float3 h = FromY(cc + v / max(m, 1.0));
@@ -894,9 +902,11 @@ Out main(float2 uv : TEXCOORD0) {
     if (m > 1.0) n = min(n, max(4.0, floor(31.0 / m)));      // a history that had to be clipped counts for less
     float wc = a / (1.0 + L(cur)), wh = (1.0 - a) / (1.0 + L(h));
     float3 r = (cur * wc + h * wh) / (wc + wh);
+    // (cU.z is above 0 in every other frame or so: thirty frames pass before a thing is forgotten. The thinnest rods on roofs far away
+    // are met by one of the sixteen places in a pixel, so that they went out and came back all the time.)
     if (moved < 0.5) {
         if (hd < cK.w * 1.5) { if (age > 0.5) rec = 1.0; held = dn; age = 0.0; }
-        else if (held > zExp) { age += 1.0; if (age > 15.5) { held = dn; age = 0.0; rec = 0.0; } }
+        else if (held > zExp) { age += cU.z > 0.0 ? 1.0 : 0.0; if (age > 15.5) { held = dn; age = 0.0; rec = 0.0; } }
         else { held = dn; age = 0.0; rec = 0.0; }
         o.c1.g = held;
     } else { age = 0.0; rec = 0.0; }
@@ -919,7 +929,7 @@ static IDirect3DTexture9* s_smMask = nullptr; static IDirect3DPixelShader9* s_sm
 static IDirect3DVertexBuffer9* s_tileVb = nullptr; static IDirect3DIndexBuffer9* s_tileIb = nullptr; static UINT s_tileW = 0, s_tileH = 0;
 static IDirect3DTexture9* s_tileTex = nullptr; static IDirect3DPixelShader9* s_smPsTiles = nullptr; static IDirect3DVertexShader9* s_tileVs[3] = {}; static int s_tilesOk = 0;    // 0 not asked, 1 yes, -1 no
 static IDirect3DSurface9* s_smStencil = nullptr; static UINT s_smStW = 0, s_smStH = 0;
-int g_taaRef = 0; static int s_taaRefDone = 0;
+int g_taaRef = 0; static int s_taaRefDone = 0; int g_taaRate = 0; extern float g_dt;      // (debug: 1 the same share at any frame rate)
 int TaaRefReset() { return s_taaRefDone = 0; }
 int g_taaStat[8] = {};   // debug ("taainfo"): frames run, with history, mask now, mask before, no camera, no inverse, no motion
 static IDirect3DPixelShader9 *s_smPsTaa = nullptr, *s_psTaaRef = nullptr, *s_smPsEdgeTaa = nullptr, *s_smPsBlendTaa = nullptr;
@@ -1399,6 +1409,10 @@ static bool AaRun(IDirect3DDevice9* dev, IDirect3DTexture9* src, IDirect3DSurfac
                            s_taaJx, s_taaJy, 1.f / 32.f, 0.3f,
                            1.5f, 1.0f, 1.0f, 0.03f,
                            0.4f, 4.5f, 4.5f, 0.f, s_tsDepthU, s_tsDepthV, 0.f, 0.f};
+            // How long an old frame may be seen is a matter of time, not of frames: at 240 frames a second the new one gets a smaller share,
+            // so that four times as many make up the picture. Grass that sways has even edges then.
+            { static float dt = 1.f / 60.f; dt += (std::min(1.f / 30.f, std::max(1.f / 500.f, g_dt)) - dt) * 0.05f; const float k = g_taaRate ? 1.f : std::min(1.f, std::max(0.3f, dt * 60.f)); c[7] = 1.f - powf(1.f - c[7], sqrtf(k)); c[12] = 1.f - powf(1.f - c[12], k); }
+            { const uint32_t k = s_taaSeq & 1023; const float x = k * 0.7548777f, y = k * 0.5698403f; c[18] = x - floorf(x) - 0.5f; c[19] = y - floorf(y) - 0.5f; }
             if (ref) { c[0] = s_taaRefDone < g_taaRef ? 1.f / (s_taaRefDone + 1) : 0.f; if (s_taaRefDone < g_taaRef) ++s_taaRefDone; }
             GpuProfLabel(dev, "TAA");
             if (g_rec.on && !g_rec.phase) {

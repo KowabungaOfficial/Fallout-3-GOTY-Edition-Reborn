@@ -9,22 +9,19 @@ static bool Mem(uint32_t a, void* o, size_t n) { SIZE_T g = 0; return ReadProces
 
 // ------------------------------------------------------------------ textures against their files
 struct Tex { UINT fw, fh, fm, w, h, m; DWORD ff, f; int n; };
-static std::map<std::string, Tex> s_tex; static thread_local const char* s_path = nullptr;
-static int s_loads = 0;
+static std::map<std::string, Tex> s_tex; const char* TexturePath();
+static int s_loads = 0; static std::map<void*, std::string> s_byPtr;
 typedef HRESULT (WINAPI* FromMem_t)(IDirect3DDevice9*, const void*, UINT, IDirect3DTexture9**); static FromMem_t o_FromMem;
 static HRESULT WINAPI Hk_FromMem(IDirect3DDevice9* d, const void* p, UINT n, IDirect3DTexture9** t) {
     const HRESULT hr = o_FromMem(d, p, n, t);
     if (SUCCEEDED(hr) && t && *t && n >= 128 && *(const uint32_t*)p == 0x20534444) {
         const uint32_t* h = (const uint32_t*)p; D3DSURFACE_DESC sd = {}; (*t)->GetLevelDesc(0, &sd);
         Tex x = {h[4], h[3], h[7] ? h[7] : 1, sd.Width, sd.Height, (*t)->GetLevelCount(), h[21], (DWORD)sd.Format, 1};
-        std::lock_guard<std::mutex> l(s_mx); ++s_loads; auto r = s_tex.emplace(s_path ? s_path : "?", x); if (!r.second) { const int k = r.first->second.n; r.first->second = x; r.first->second.n = k + 1; }
+        std::lock_guard<std::mutex> l(s_mx); ++s_loads; s_byPtr[*t] = TexturePath() ? TexturePath() : "?"; auto r = s_tex.emplace(TexturePath() ? TexturePath() : "?", x); if (!r.second) { const int k = r.first->second.n; r.first->second = x; r.first->second.n = k + 1; }
     }
     return hr;
 }
-static uint32_t (__thiscall* o_Load)(void*, const char*, void*, uint32_t, void*);
-static uint32_t __fastcall Hk_Load(void* self, void*, const char* path, void* data, uint32_t a, void* file) {
-    const char* was = s_path; s_path = path; const uint32_t r = o_Load(self, path, data, a, file); s_path = was; return r;
-}
+std::string AuditName(void* t) { std::lock_guard<std::mutex> l(s_mx); auto it = s_byPtr.find(t); return it == s_byPtr.end() ? "?" : it->second; }
 void AuditTextures(FILE* f) {
     std::lock_guard<std::mutex> l(s_mx); int small = 0, mips = 0; FILE* g = _wfopen((g_modDir + L"textures.txt").c_str(), L"w");
     for (auto& e : s_tex) {
@@ -41,6 +38,9 @@ volatile int g_auditSamplers = 0; static std::map<std::string, std::pair<int, st
 void AuditDraw(IDirect3DDevice9* d, int stage, const char* ps, UINT tris) {
     const int k = stage < 0 ? 0 : stage > 2 ? 2 : stage; ++s_draws[k]; s_tris[k] += tris;
     if (!g_auditSamplers || k == 0) return;
+    { DWORD at, ref, fn, bl, sb, db, zw, cl; d->GetRenderState(D3DRS_ALPHATESTENABLE, &at); d->GetRenderState(D3DRS_ALPHAREF, &ref); d->GetRenderState(D3DRS_ALPHAFUNC, &fn); d->GetRenderState(D3DRS_ALPHABLENDENABLE, &bl); d->GetRenderState(D3DRS_SRCBLEND, &sb); d->GetRenderState(D3DRS_DESTBLEND, &db); d->GetRenderState(D3DRS_ZWRITEENABLE, &zw); d->GetRenderState(D3DRS_CULLMODE, &cl);
+      char q[200]; snprintf(q, sizeof(q), "alpha test %s, blend %s, z write %lu, cull %lu", at ? (std::to_string(ref) + " func " + std::to_string(fn)).c_str() : "off", bl ? (std::to_string(sb) + "/" + std::to_string(db)).c_str() : "off", zw, cl); auto& e = s_how[q]; ++e.first; char w[80]; snprintf(w, sizeof(w), " %s;", ps); if (e.second.size() < 900 && e.second.find(w) == std::string::npos) e.second += w; }
+    if (g_auditSamplers) { DWORD at = 0, ref = 0; d->GetRenderState(D3DRS_ALPHATESTENABLE, &at); d->GetRenderState(D3DRS_ALPHAREF, &ref); IDirect3DBaseTexture9* t = nullptr; d->GetTexture(0, &t); if (t) { t->Release(); if (at) { std::lock_guard<std::mutex> l(s_mx); auto it = s_byPtr.find(t); char q[300]; snprintf(q, sizeof q, "cut out at %3lu: %s (%s)", ref, it == s_byPtr.end() ? "?" : it->second.c_str(), ps); ++s_how[q].first; } } }
     for (DWORD i = 0; i < 12; ++i) {
         IDirect3DBaseTexture9* t = nullptr; d->GetTexture(i, &t); if (!t) continue;
         if (t->GetType() == D3DRTYPE_TEXTURE && t->GetLevelCount() > 1) {
@@ -78,5 +78,4 @@ void AuditSettings(FILE* f) {
 void AuditInstall() {
     if (!g_cfg.dbgRemote) return;
     IatHook(GetModuleHandleW(nullptr), "d3dx9_38.dll", "D3DXCreateTextureFromFileInMemory", (void*)&Hk_FromMem, (void**)&o_FromMem);
-    GameCodeHook((void*)0x87bb80, (void*)&Hk_Load, (void**)&o_Load, "textures");
 }

@@ -1,4 +1,4 @@
-Fallout 3 GOTY Edition Reborn 1.08
+Fallout 3 GOTY Edition Reborn 1.09
 ==================================
 
 Modern PC fixes and options for Fallout 3 (GOG, Game of the Year Edition,
@@ -72,8 +72,9 @@ Picture
   - Anti-aliasing before the HUD: TAA (the default; it follows the camera,
     people with their heads and hair, moving objects, the weapon, grass and
     leaves), Temporal SMAA (SMAA T2x), SMAA Low to Ultra, FXAA. TAA has a
-    sharpness setting. Branches leave no trail when you walk or jump past
-    them, and grass is smooth in motion
+    sharpness setting. Branches leave no trail and no bright rim when you
+    walk or jump past them, grass is smooth in motion, and rods and wires
+    thinner than a pixel stand still instead of blinking
   - The MSAA the launcher had: 2x, 4x and 8x, with its options for
     transparency (leaves, hair, fences) and water. Ambient occlusion works
     with it on AMD's cards and with Vulkan
@@ -183,6 +184,19 @@ Controllers
     that came after the game was loaded
 
 Fixes
+  - Blades of grass, twigs, bushes and distant trees fell apart into loose
+    dots at their tips. The game cuts them out of a picture wherever it is
+    more than half solid (grass), and their tips are fainter than that. Each
+    point is measured against what is around it now, so they are whole to the
+    tip, near by and far away (in memory, while the game reads the picture;
+    fixGrass=0 in Fallout3Reborn.ini turns it off)
+  - Holes in metal, concrete, fences, windows and litter had black rims with
+    steps in them: their pictures are black where they are empty, and that
+    black ran into the edges. It is taken out again (fixEdges=0 turns it off)
+  - Whoever left deep water at once, by loading a saved game or by a journey,
+    had a bare colour for a sky until the next bath: the game had hidden the
+    sky under water and forgot to show it again. And with Fog Outdoors off,
+    the water itself is as murky as it should be
   - Ghouls, people and other creatures seemed to stutter while they ran, most
     of all far away and at high frame rates. They get a new pose and place in
     every frame at any distance (measured up to 8,600 units away). But where a

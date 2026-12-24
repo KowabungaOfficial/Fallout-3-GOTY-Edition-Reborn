@@ -17,7 +17,7 @@
 #include <vector>
 
 #define F3R_NAME    "Fallout 3 GOTY Edition Reborn"
-#define F3R_VERSION "1.08"
+#define F3R_VERSION "1.09"
 
 // ---------------------------------------------------------------- logging
 void Log(const char* fmt, ...);
@@ -115,6 +115,8 @@ struct Settings {
     int   gpuNvidia   = 0;     // the game is told it runs on a GeForce (its shaders for those cards)
     int   frameLatency = 1;
     int   steadyTime  = 1;
+    int   fixEdges    = 1;     // holes in fences, metal and concrete without black rims (shaders.cpp)
+    int   fixGrass    = 1;     // blades of grass whole to their tips (grassart.cpp)
     int   fixAudio    = 1;     // the radio, music and voices from afar at their full loudness
     int   fixLight    = 1;     // sunlight from where the sun is, shine on the first-person weapon, its muzzle flash on the hands
     int   fixSaves    = 1;     // saved games without the lists nobody reads

@@ -162,6 +162,12 @@ mist.cpp        clouds of dust, mist and swamp gas are objects like others
 pipart.cpp      the shadows of the Pip-Boy's round buttons: three known
                 versions of pipboyarm01.dds are recognized while Direct3D
                 reads them, and painted over in memory.
+grassart.cpp    grass, leaves, twigs: while NiDX9SourceTextureData reads a
+                file (0x87BB80, which knows its name) the solidity (alpha) of
+                each point of the pictures the game cuts plants out of is
+                measured against a soft mean around it, loose dots go, and
+                every smaller size covers as much as the full one. DXT3 and
+                DXT5; done once for each picture.
 blur.cpp        image effects start at 0x4C2700; who asked for one tells its
                 kind (a hit, a drink or radiation, V.A.T.S.). While the sum of
                 all is worked out (0x4C2170) the blur of a kind that is off is
@@ -197,6 +203,11 @@ shaders.cpp     names the game's shaders (from shaderpackage), swaps its last
                 pictures go through the first part of FSR 1 (EASU). The glow of
                 the Pip-Boy's lit button wrote depth, and the ambient occlusion
                 put a square around it (GlowDepth).
+                Holes: draws with an alpha test and a DXT1 picture get the
+                game's own shader with nine more instructions behind the first
+                read (CutClean): the colour is divided by the solidity, which
+                takes the black of the holes out of the blend, and near by the
+                cut lies in the middle between surface and hole.
                 Filter: every texture with smaller sizes that the world uses
                 gets the anisotropic one, whatever the engine asks for.
                 Depth: with Vulkan it is kept the other way round (1 near, 0
@@ -212,6 +223,10 @@ postfx.cpp      FXAA, SMAA, Temporal SMAA, TAA, the Picture page. With TAA the
                 remembers goes along with the thing: a pixel a branch has left
                 asks the place the branch came from, and forgets it when it
                 was not there.
+                That place is rounded another way in every frame, since at 240
+                FPS things move by fractions of a pixel. The new frame's share
+                of moving things follows the frame time, so that a second of
+                history looks the same at any rate.
 nativemenu.cpp  the pages in the game's Settings: entries are the game's own
                 option objects, made at 0x681D60 and shown by 0x67F920. The
                 Pip-Boy's pages are made again when controller and keyboard

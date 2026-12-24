@@ -249,6 +249,22 @@ static void __cdecl Hk_ScreenBlood(uint32_t a, float b) {
 }
 static void __cdecl Hk_Shake(float k, float* at) { o_Shake(k, at); if (!g_cfg.cameraShake) { At<float>(0x107b34c) = 0.f; At<float>(0x107b350) = 0.f; } }
 
+// Deep under water the engine hides the whole sky, and shows it again only when the player comes up slowly. Whoever leaves the water
+// at once - a saved game is loaded after drowning, a journey - has a bare colour for a sky until the next bath (0x57BAC0, each frame).
+static void (__fastcall* o_SkyFog)(uint8_t*); static bool s_skyHid = false;
+static bool UnderWater() { return At<uint8_t>(0x106fd49) || At<uint8_t>(0x106fd48); }
+static void __fastcall Hk_SkyFog(uint8_t* sky) {
+    o_SkyFog(sky);
+    uint8_t* root = *(uint8_t**)(sky + 4); const int mode = *(int*)(sky + 0xf8); if (!root || (mode != 2 && mode != 3)) return;
+    if (UnderWater()) { s_skyHid = *(uint32_t*)(root + 0x30) & 1; return; }
+    if (!s_skyHid) return;
+    s_skyHid = false; auto show = [](uint8_t* n) { if (n) *(uint32_t*)(n + 0x30) &= ~1u; };
+    uint8_t *air = *(uint8_t**)(sky + 0x20), *sun = *(uint8_t**)(sky + 0x28), *clouds = *(uint8_t**)(sky + 0x2c);
+    show(root); if (air) show(*(uint8_t**)(air + 8)); if (sun) { show(*(uint8_t**)(sun + 8)); show(*(uint8_t**)(sun + 0xc)); }
+    if (clouds) for (int i = 0, n = std::min<int>(32, *(uint16_t*)(clouds + 0x58)); i < n; ++i) show(*(uint8_t**)(clouds + 8 + 4 * i));
+    Log("Out of the water at once: the sky is shown again");
+}
+
 // The world is drawn next (0x6ECBA0): its fog can be turned off (the sky object's fog: from, to).
 static float* WorldFog() {
     uint8_t* p = At<uint8_t*>(0x107a0d8);
@@ -259,7 +275,7 @@ static uint8_t* RoomNow() { uint8_t *pl = At<uint8_t*>(0x107a104), *c = pl ? *(u
 static void (__fastcall* o_World)(void*, void*, uint32_t, uint32_t, uint32_t);
 static void __fastcall Hk_World(void* t, void* e, uint32_t a, uint32_t b, uint32_t c) {
     uint8_t* room = RoomNow();
-    float *fog = (room ? g_cfg.fogIndoors : g_cfg.fog) ? nullptr : WorldFog(), was[2];
+    float *fog = (room ? g_cfg.fogIndoors : g_cfg.fog) || UnderWater() ? nullptr : WorldFog(), was[2];      // (murky water is no fog)
     if (fog) { was[0] = fog[0]; was[1] = fog[1]; fog[0] = 4e6f; fog[1] = 8e6f; }
     // The glow around the sun is a node of its own (TES, its sky, the sky's sun, +0x0c); off, it is not drawn at all.
     uint8_t* glow = g_cfg.sunGlare ? nullptr : At<uint8_t*>(0x107a0d8); uint32_t flags = 0;
@@ -400,7 +416,7 @@ static void __fastcall Hk_ReflectA(void* w, void*, void* cam) { if (!WaterHidden
 static void __fastcall Hk_ReflectB(void* w, void*, void* cam) { if (!WaterHidden()) ((void (__thiscall*)(void*, void*))0x497d30)(w, cam); }
 bool WaterCopyHidden();
 static void __fastcall Hk_WaterCopy(void* fx, void*, uint32_t what, void* r, void* from, void* to, uint32_t a, uint32_t b) { if (!WaterCopyHidden()) ((void (__thiscall*)(void*, uint32_t, void*, void*, void*, uint32_t, uint32_t))0xb1d860)(fx, what, r, from, to, a, b); }
-void DiagInstall(); void ClockInstall(); void LoopsInstall(); void PipArtInstall(); void WindowInstall(); void InputInstall(); void SoundInstall(); void AuditInstall(); void BlurInstall(); void FixesInstall(); void FixesFrame(); void FixHandLights(); void RecordsInstall();
+void DiagInstall(); void ClockInstall(); void LoopsInstall(); void PipArtInstall(); void GrassArtInstall(); void WindowInstall(); void InputInstall(); void SoundInstall(); void AuditInstall(); void BlurInstall(); void FixesInstall(); void FixesFrame(); void FixHandLights(); void RecordsInstall();
 static DWORD s_early = 0;
 void EngineEarly() { s_early = WriteCall(0x6ee5ba, 0x48fee0, (void*)&Hk_LauncherCheck, "Start-up"); }
 void EngineInstall() {
@@ -425,13 +441,14 @@ void EngineInstall() {
         GameCodeHook((void*)0xbee3a0, (void*)&Hk_UiTree, (void**)&o_UiTree, "the interface's list");
     }
     GameCodeHook((void*)0x6806f0, (void*)&Hk_SaveIni, (void**)&o_SaveIni, "the settings file");
+    if (g_cfg.fixLight) GameCodeHook((void*)0x57bac0, (void*)&Hk_SkyFog, (void**)&o_SkyFog, "the sky after the water");
     GameCodeHook((void*)0xae9f70, (void*)&Hk_Shine, (void**)&o_Shine, "the shine of surfaces");
     GameCodeHook((void*)0x492e70, (void*)&Hk_ScreenBlood, (void**)&o_ScreenBlood, "blood on the screen");
     GameCodeHook((void*)0x727dd0, (void*)&Hk_Shake, (void**)&o_Shake, "the camera's shake");
     GameCodeHook((void*)0x6ecba0, (void*)&Hk_World, (void**)&o_World, "the world's picture");
     if (g_cfg.fixCrashes) WriteCall(0x6eed57, 0x61aef0, (void*)&Hk_Quit, "Quitting");
     WriteCall(0x6ed87f, 0x6192a0, (void*)&Hk_Interface, "Before the HUD");
-    DiagInstall(); WindowInstall(); InputInstall(); SoundInstall(); BlurInstall(); FixesInstall(); RecordsInstall(); AuditInstall(); NativeMenuInstall(); SavesInstall(); HandsInstall(); PlayInstall(); TurnsInstall(); ClockInstall(); if (g_cfg.steadyTime) LoopsInstall(); PipArtInstall();
+    DiagInstall(); WindowInstall(); InputInstall(); SoundInstall(); BlurInstall(); FixesInstall(); RecordsInstall(); AuditInstall(); NativeMenuInstall(); SavesInstall(); HandsInstall(); PlayInstall(); TurnsInstall(); ClockInstall(); if (g_cfg.steadyTime) LoopsInstall(); PipArtInstall(); GrassArtInstall();
 }
 // A line for the game's console (debug remote), run as the console itself does (0x62C78A), on the game's thread.
 bool ConsoleRun(const char* line) {
