@@ -72,7 +72,8 @@ Picture
   - Anti-aliasing before the HUD: TAA (the default; it follows the camera,
     people with their heads and hair, moving objects, the weapon, grass and
     leaves), Temporal SMAA (SMAA T2x), SMAA Low to Ultra, FXAA. TAA has a
-    sharpness setting
+    sharpness setting. Branches leave no trail when you walk or jump past
+    them, and grass is smooth in motion
   - The MSAA the launcher had: 2x, 4x and 8x, with its options for
     transparency (leaves, hair, fences) and water. Ambient occlusion works
     with it on AMD's cards and with Vulkan
@@ -97,6 +98,22 @@ Picture
     are as dark as the hour and the weather make them. Off, Short or Long; 0.06
     ms of the graphics card's time at 3840x2160
   - Overall Look: one switch between the game's original look and the mod's
+
+Menus
+  - The letters and signs of the HUD, the main menu, the pause menu and all
+    others are drawn smooth at the screen's resolution. At 4K they were
+    small pictures stretched, with ragged edges
+  - The pages of the Pip-Boy and the terminals have as many pixels as the
+    screen is wide. They had 1280x720 on every screen, and at 3840x2160 the
+    frames around the buttons were thinner than one of those pixels: parts of
+    them were missing
+  - The local map is drawn four times as fine: walls are lines now
+  - The round buttons of the Pip-Boy: the lit one had a square of a lighter
+    color around it (ambient occlusion took its glow for a solid plate), and
+    the shadows painted below them were ragged arcs apart from the buttons.
+    They are soft and start at the buttons (Effects page, Lighting Fixes)
+  - Pip-Boy FOV (Camera page): 41 to 80, how large the Pip-Boy is on the
+    screen. 47 as it comes, the game's own
 
 Extras (a page of its own; every one can be turned off or changed there)
   - Sprint: hold Left Alt while you run, or LB on a controller. 40% faster, for
@@ -128,7 +145,7 @@ One switch each
   - Hit Blur: the blur when you are shot or something explodes near you
   - Drink/Rad Blur: the blur of alcohol, drugs, addiction and radiation
   - Motion blur, depth of field, bloom, eye adaptation, color
-    grading, fog outdoors, heat haze, sun glare, sun rays, blood on the
+    grading, heat haze, sun glare, sun rays, blood on the
     screen, camera shake, ambient occlusion, vignette, film grain, chromatic
     aberration, dithering, idle camera
   - Head Bob (Camera page): the view going up and down with each step
@@ -136,8 +153,10 @@ One switch each
     walk, run and aim. Shots, reloading and blows look as ever
   - Color Tint: the color the game lays over each place (green in the
     Wasteland, brown in Megaton, blue in some metros)
-  - Fog Indoors: the fog in rooms, tunnels and caves, and the drifting sheets
-    of mist in them
+  - Fog Outdoors: the fog of the distance, and the clouds of dust, whirlwinds
+    and swamp gas that stand in the Wasteland
+  - Fog Indoors: the fog in rooms, tunnels and caves, and the sheets of mist,
+    clouds of dust and wisps of smoke in them. Real smoke and fire stay
   - Soft Highlights (Effects page, Off to 100%): sunlit ground turned white
     where the HDR light goes far over what a screen can show; this holds it
     back and the detail returns. 20% as it comes; Off is the game's own picture
@@ -148,7 +167,8 @@ One switch each
   - Sun rays are the mod's own and off as it comes: the engine has a pass for
     them that Bethesda left unfinished
   - Sharpening, contrast, saturation, vibrance, gamma, warmth
-  - Field of view 65 to 120, and one for the hands and weapon
+  - Field of view 65 to 120, one for the hands and weapon, and one for the
+    Pip-Boy
 
 Controllers
   - Xbox, DualShock 4, DualSense, Switch Pro and most others (SDL 3)
@@ -163,6 +183,17 @@ Controllers
     that came after the game was loaded
 
 Fixes
+  - Ghouls, people and other creatures seemed to stutter while they ran, most
+    of all far away and at high frame rates. They get a new pose and place in
+    every frame at any distance (measured up to 8,600 units away). But where a
+    walk or a run starts over, the game's own animations slow down for a
+    moment: a feral ghoul runs at 384 units a second and dropped to 137 at the
+    end of each round, every two thirds of a second; running men dropped to
+    three quarters of their speed, and quick steps back even went forward for
+    a moment. Each
+    round goes evenly into the next now. The way and the time of a round are
+    the same (fixes in memory; steadyTime=0 in Fallout3Reborn.ini turns it off
+    together with the even clock)
   - The game's calendar lost time at high frame rates. It adds each frame's
     share to a number that is too coarse for it: at 240 FPS the days passed a
     third too fast from day 8 on and stood still from day 32, at 120 FPS from
@@ -303,7 +334,7 @@ LICENCES
 The mod is released under the MIT licence. It contains DXVK (zlib licence), SDL
 3 (zlib), MinHook (BSD 2-clause), Dear ImGui (MIT), SMAA (MIT), libogg and
 libvorbis (BSD 3-clause), zlib-ng (zlib), the sharpening of FidelityFX CAS
-(MIT) and the controller layouts of SDL_GameControllerDB (zlib). Their licences
-are in the licenses folder.
+(MIT), the upscaling of FidelityFX FSR 1 (MIT) and the controller layouts of
+SDL_GameControllerDB (zlib). Their licences are in the licenses folder.
 
 Fallout 3 is (c) Bethesda Softworks.

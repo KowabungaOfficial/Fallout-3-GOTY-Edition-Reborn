@@ -59,7 +59,7 @@ static void FixParams(D3DPRESENT_PARAMETERS* pp) {
     if (g_cfg.vsync && pp->SwapEffect == D3DSWAPEFFECT_DISCARD) pp->BackBufferCount = std::max<UINT>(pp->BackBufferCount, 2);
     if (pp->SwapEffect == D3DSWAPEFFECT_COPY && !pp->Windowed) pp->SwapEffect = D3DSWAPEFFECT_DISCARD;
     if (pp->BackBufferHeight) g_aspect = (float)pp->BackBufferWidth / (float)pp->BackBufferHeight;
-    g_bbW = (int)pp->BackBufferWidth; g_bbH = (int)pp->BackBufferHeight;
+    g_bbW = (int)pp->BackBufferWidth; g_bbH = (int)pp->BackBufferHeight; if (g_bbW) { void MenuPictureSize(int); MenuPictureSize(g_bbW); void LocalMapSize(); LocalMapSize(); }
 }
 
 // ------------------------------------------------------------------ device hooks

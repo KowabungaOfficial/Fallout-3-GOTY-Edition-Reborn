@@ -94,7 +94,7 @@ static void __fastcall Hk_TimerUpdate(BSTimer* t, void* e, uint32_t ms) {
     t->clamp = dt * 1000.f;
     ((TimerUpdate_t)0x86c280)(t, e, ms);
     { void NativeMenuFrame(); NativeMenuFrame(); }
-    PlayFrame(dt); SavesTick(false); InterlockedIncrement(&g_mainTurns);
+    { void MistTick(), MenuLines(); MistTick(); MenuLines(); } PlayFrame(dt); SavesTick(false); InterlockedIncrement(&g_mainTurns);
     if (g_cfg.dbgRemote) { void RemoteGameTick(); RemoteGameTick(); }
 }
 // The engine's other timers (the game screen's, the menus'). Each slept until 10 ms had gone by, every frame: the game
@@ -224,7 +224,7 @@ void EngineApply(bool start) {
     // wide screens: the interface spans the screen; "centered" keeps the HUD in the middle 16:9
     Set(cfg::iSafeZoneXWide, Was(cfg::iSafeZoneXWide) + (s.hudEdges ? 0 : std::max(0, (int)((960.f * g_aspect - 1706.67f) * 0.25f))));
     // the view
-    Set(cfg::fDefaultWorldFOV, s.fov); Set(cfg::fDefault1stPersonFOV, s.fovWeapon);
+    Set(cfg::fDefaultWorldFOV, s.fov); Set(cfg::fDefault1stPersonFOV, s.fovWeapon); Set(cfg::fPipboy1stPersonFOV, s.fovPipboy);
     Set(cfg::bDisableAutoVanityMode, (uint8_t)!s.idleCamera);
     Set(cfg::fXenonHorizLookSpeed, Was(cfg::fXenonHorizLookSpeed) * s.camSensX); Set(cfg::fXenonVertLookSpeed, Was(cfg::fXenonVertLookSpeed) * s.camSensY);
     Set(At<float>(0x1179418), s.fixAudio ? 0.f : Was(At<float>(0x1179418)));      // fFilterdBAttenuation: what is filtered (radios, distance) is made this much quieter
@@ -255,37 +255,10 @@ static float* WorldFog() {
     for (int o : {0x68, 0x20, 0x0c}) { if (!p) return nullptr; p = *(uint8_t**)(p + o); }
     return p ? (float*)(p + 0x2c) : nullptr;
 }
-// Rooms have more than that: sheets of mist and wisps of smoke are objects of their own (Effects\Ambient). With "Fog
-// Indoors" off they are not drawn. The objects of the player's room: a list of references at +0xac of the cell; a reference's
-// kind is at +0x1c, its picture at +0x5c, +0x14.
-static uint8_t* RoomNow() { uint8_t *pl = At<uint8_t*>(0x107a104), *c = pl ? *(uint8_t**)(pl + 0x3c) : nullptr; return c && (c[0x24] & 1) ? c : nullptr; }
-static bool IsMist(const uint8_t* base) {
-    for (int o : {0x34, 0x40}) {                               // where the kinds of objects keep their file's name (and its length)
-        const char* n = *(const char* const*)(base + o); const uint16_t len = *(const uint16_t*)(base + o + 4);
-        if (*(const uint16_t*)(base + o + 6) != len || len < 16 || len > 90 || IsBadReadPtr(n, len + 1) || n[len] || _stricmp(n + len - 4, ".nif")) continue;
-        const char* f = strrchr(n, '\\'); f = f ? f + 1 : n;
-        for (const char* k : {"FXMist", "FXFog", "FXSmokeWisps", "FXDustSimple", "FXDustMesh"}) if (!_strnicmp(f, k, strlen(k))) return true;
-        return false;
-    }
-    return false;
-}
-static void Mist(uint8_t* room) {
-    static uint8_t* hidden = nullptr; static int wait = 0;
-    const bool off = room && !g_cfg.fogIndoors;
-    if (!off && (!hidden || hidden != room)) { hidden = nullptr; wait = 0; return; }
-    if (off && hidden == room && ++wait % 60) return;            // (now and then again: something may have been loaded since)
-    struct Ref { uint8_t* ref; Ref* next; }; int n = 0;
-    for (Ref* r = (Ref*)(room + 0xac); r && n < 20000; r = r->next, ++n) {
-        uint8_t* base = r->ref ? *(uint8_t**)(r->ref + 0x1c) : nullptr, *pic = r->ref ? *(uint8_t**)(r->ref + 0x5c) : nullptr;
-        if (!base || !pic || (base[4] != 0x20 && base[4] != 0x22) || !IsMist(base)) continue;
-        uint8_t* node = *(uint8_t**)(pic + 0x14); if (!node) continue;
-        uint32_t& flags = *(uint32_t*)(node + 0x30); flags = off ? flags | 1 : flags & ~1u;
-    }
-    hidden = off ? room : nullptr;
-}
+static uint8_t* RoomNow() { uint8_t *pl = At<uint8_t*>(0x107a104), *c = pl ? *(uint8_t**)(pl + 0x3c) : nullptr; return c && (c[0x24] & 1) ? c : nullptr; }      // (mist and dust that are objects: mist.cpp)
 static void (__fastcall* o_World)(void*, void*, uint32_t, uint32_t, uint32_t);
 static void __fastcall Hk_World(void* t, void* e, uint32_t a, uint32_t b, uint32_t c) {
-    uint8_t* room = RoomNow(); Mist(room);
+    uint8_t* room = RoomNow();
     float *fog = (room ? g_cfg.fogIndoors : g_cfg.fog) ? nullptr : WorldFog(), was[2];
     if (fog) { was[0] = fog[0]; was[1] = fog[1]; fog[0] = 4e6f; fog[1] = 8e6f; }
     // The glow around the sun is a node of its own (TES, its sky, the sky's sun, +0x0c); off, it is not drawn at all.
@@ -327,7 +300,7 @@ static volatile LONG s_camLog = 0;
 void CamLogNow() { s_camLog = 1; }
 volatile LONG g_inWorld = 0;
 bool SceneTargetNow(IDirect3DDevice9* d); void FixHandLights();
-FILE* g_bobLog = nullptr;
+FILE* g_bobLog = nullptr; void (*g_animFrame)() = nullptr;       // tests
 static void BobLine(const float* pos, const float* dir, const float* up) {
     const uint8_t* p = At<uint8_t*>(0x107a104), * root = p ? *(const uint8_t* const*)(p + 0x5f0) : nullptr, * cam = At<uint8_t*>(0x107ba78), * bip = At<uint8_t*>(0x107ba80); if (!root || !cam || !bip) return;
     static const uint8_t* wr = nullptr, * wp = nullptr; if (wr != root) { wr = root; wp = ((const uint8_t* (__cdecl*)(const void*, const char*, int))0xaab350)(root, "Weapon", 1); }
@@ -342,7 +315,7 @@ static void __fastcall Hk_SetCamera(uint8_t* r, void* e, float* pos, float* dir,
     IDirect3DDevice9* dev = *(IDirect3DDevice9**)(r + 0x288);
     const bool screen = pos[0] == 0.f && pos[1] == 0.f && pos[2] == 1.f && dir[2] < -0.999f;       // the camera of full-screen passes
     if (dev && !*(uint8_t*)(fr + 6) && !screen && g_stage < ST_DONE && SceneTargetNow(dev)) {
-        if (g_bobLog) BobLine(pos, dir, up);
+        if (g_bobLog) BobLine(pos, dir, up); if (g_animFrame) g_animFrame();
         float f[7], jx = 0, jy = 0; memcpy(f, fr, sizeof(f));
         if (AaJitter(&jx, &jy)) {
             const float w = (fr[1] - fr[0]) * 0.5f * jx, h = (fr[2] - fr[3]) * 0.5f * jy;
@@ -427,7 +400,7 @@ static void __fastcall Hk_ReflectA(void* w, void*, void* cam) { if (!WaterHidden
 static void __fastcall Hk_ReflectB(void* w, void*, void* cam) { if (!WaterHidden()) ((void (__thiscall*)(void*, void*))0x497d30)(w, cam); }
 bool WaterCopyHidden();
 static void __fastcall Hk_WaterCopy(void* fx, void*, uint32_t what, void* r, void* from, void* to, uint32_t a, uint32_t b) { if (!WaterCopyHidden()) ((void (__thiscall*)(void*, uint32_t, void*, void*, void*, uint32_t, uint32_t))0xb1d860)(fx, what, r, from, to, a, b); }
-void DiagInstall(); void ClockInstall(); void WindowInstall(); void InputInstall(); void SoundInstall(); void AuditInstall(); void BlurInstall(); void FixesInstall(); void FixesFrame(); void FixHandLights(); void RecordsInstall();
+void DiagInstall(); void ClockInstall(); void LoopsInstall(); void PipArtInstall(); void WindowInstall(); void InputInstall(); void SoundInstall(); void AuditInstall(); void BlurInstall(); void FixesInstall(); void FixesFrame(); void FixHandLights(); void RecordsInstall();
 static DWORD s_early = 0;
 void EngineEarly() { s_early = WriteCall(0x6ee5ba, 0x48fee0, (void*)&Hk_LauncherCheck, "Start-up"); }
 void EngineInstall() {
@@ -458,7 +431,7 @@ void EngineInstall() {
     GameCodeHook((void*)0x6ecba0, (void*)&Hk_World, (void**)&o_World, "the world's picture");
     if (g_cfg.fixCrashes) WriteCall(0x6eed57, 0x61aef0, (void*)&Hk_Quit, "Quitting");
     WriteCall(0x6ed87f, 0x6192a0, (void*)&Hk_Interface, "Before the HUD");
-    DiagInstall(); WindowInstall(); InputInstall(); SoundInstall(); BlurInstall(); FixesInstall(); RecordsInstall(); AuditInstall(); NativeMenuInstall(); SavesInstall(); HandsInstall(); PlayInstall(); TurnsInstall(); ClockInstall();
+    DiagInstall(); WindowInstall(); InputInstall(); SoundInstall(); BlurInstall(); FixesInstall(); RecordsInstall(); AuditInstall(); NativeMenuInstall(); SavesInstall(); HandsInstall(); PlayInstall(); TurnsInstall(); ClockInstall(); if (g_cfg.steadyTime) LoopsInstall(); PipArtInstall();
 }
 // A line for the game's console (debug remote), run as the console itself does (0x62C78A), on the game's thread.
 bool ConsoleRun(const char* line) {

@@ -110,13 +110,13 @@ O main(float3 p : POSITION, float4 bi : BLENDINDICES, float3 bw : BLENDWEIGHT) {
 )";
 static const char* kPs = R"(
 sampler2D sZ : register(s0);     // the scene's depth
-float4 cS : register(c0);        // width / 2, -height / 2, depth scale (the hands are kept in front of everything)
+float4 cS : register(c0);        // width / 2, -height / 2, depth scale (the hands are kept in front of everything), -1 for grass and leaves
 float4 cZ : register(c1);        // a pixel of the depth picture
 float4 main(float4 c : TEXCOORD0, float4 q : TEXCOORD1, float2 at : VPOS) : COLOR {
     float z = cS.z * c.z / c.w, s = DEPTH(tex2Dlod(sZ, float4((at + 0.5) * cZ.xy, 0, 0)).r);      // only what is to be seen: not behind something, not where a blade's or a leaf's picture has a hole
     clip(max((1.0 - s) * 0.003, 4e-7) - abs(z - s));
     float2 m = q.w > 0.001 ? (q.xy / q.w - c.xy / c.w) * cS.xy : 1e4;
-    return float4(m, 1.0 - cS.z * q.z / q.w, 1.0 - cS.z * c.z / c.w);
+    return float4(m, 1.0 - cS.z * q.z / q.w, (1.0 - cS.z * c.z / c.w) * cS.w);
 }
 )";
 
@@ -318,10 +318,11 @@ void MotionFlush(IDirect3DDevice9* d, IDirect3DTexture9* depth, UINT tw, UINT th
     const float zk[4] = {1.f / tw, 1.f / th, 0, 0}; d->SetPixelShaderConstantF(1, zk, 1);
     int hand = -1;
     for (Wait& w : s_wait) {
-        if (hand != (int)w.hands) {
-            hand = w.hands;
-            const float deep = hand ? 0.5f : 1.f; const D3DVIEWPORT9 v = {0, 0, md.Width, md.Height, g_turned ? 1.f - deep : 0.f, g_turned ? 1.f : deep}; d->SetViewport(&v);
-            const float pk[4] = {md.Width * 0.5f, md.Height * -0.5f, deep, 0}; d->SetPixelShaderConstantF(0, pk, 1);
+        const bool soft = w.kind == MK_LEAF || w.kind >= MK_GRASS;
+        if (hand != (int)w.hands + 2 * soft) {
+            hand = (int)w.hands + 2 * soft;
+            const float deep = w.hands ? 0.5f : 1.f; const D3DVIEWPORT9 v = {0, 0, md.Width, md.Height, g_turned ? 1.f - deep : 0.f, g_turned ? 1.f : deep}; d->SetViewport(&v);
+            const float pk[4] = {md.Width * 0.5f, md.Height * -0.5f, deep, soft ? -1.f : 1.f}; d->SetPixelShaderConstantF(0, pk, 1);
         }
         float k[9][4] = {};
         memcpy(k[0], w.now, 64); memcpy(k[4], w.then, 64); k[8][0] = jit[0]; k[8][1] = jit[1];

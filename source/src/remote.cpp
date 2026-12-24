@@ -525,6 +525,13 @@ static void Run(FILE* f, const std::string& line) {
     else if (c == "sync") { void SyncCommand(FILE*, int, int); int on = -1, slow = -1; is >> on >> slow; if (!is && slow != -1) slow = -1; SyncCommand(f, on, slow); }      // sync [bits] [milliseconds]: threads that take turns, see sync.cpp
     else if (c == "heap") { void HeapCommand(FILE*, int); int n = -1; is >> n; HeapCommand(f, n); }      // heap [walk through at each so-manieth piece of memory taken]: is the engine's heap in order
     else if (c == "plwatch") { void PlayerWatch(FILE*); PlayerWatch(f); }      // plwatch: who exchanges the player's process
+    else if (c == "loops") { void LoopsReport(FILE*); extern bool g_dbgOldLoops; int v = -1; is >> v; if (v >= 0) g_dbgOldLoops = !v; LoopsReport(f); }     // loops 0: animations loaded from now on stay as they are in the files
+    else if (c == "mapsize") { void LocalMapSize(); extern int g_dbgMap; is >> g_dbgMap; LocalMapSize(); }     // the local map's pictures from now on (0: as set for the screen)
+    else if (c == "tileoff") { extern int g_tileOff; is >> g_tileOff; }      // 1 letters and signs as the game stretches them, 2 the Pip-Boy's glow
+    else if (c == "oldpip") { extern bool g_dbgSmallPip; void MenuPictureSize(int); extern int g_bbW; int n = 0; is >> n; g_dbgSmallPip = n; MenuPictureSize(g_bbW); }
+    else if (c == "mist") { void MistReport(FILE*); MistReport(f); }
+    else if (c == "anim") { void AnimCommand(FILE*, int, const std::string&); int ms = 3000; std::string n; is >> ms >> n; AnimCommand(f, ms, n); }     // anim <ms> [file]: how often everybody near is drawn in a new pose
+    else if (c == "tiles") { void TilesCommand(FILE*, const std::string&); std::string n; is >> n; TilesCommand(f, n); }     // tiles <part of a name>: the menus' parts of that name with their values
     else if (c == "track") { void TrackCommand(FILE*); TrackCommand(f); }
     else if (c == "exit") TerminateProcess(GetCurrentProcess(), 0);
     else if (c == "poolbreak") { void PoolBreak(FILE*, uint32_t, uint32_t); uint32_t size = 0x1c, link = 0; is >> std::hex >> size >> link >> std::dec; PoolBreak(f, size, link); }      // poolbreak <size> <link>, hexadecimal

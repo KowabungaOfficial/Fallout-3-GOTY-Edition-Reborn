@@ -754,8 +754,8 @@ sampler2D s0 : register(s0);   // this frame's picture (point)
 sampler2D s1 : register(s1);   // the history (linear)
 sampler2D s2 : register(s2);   // the scene depth now (point)
 sampler2D s3 : register(s3);   // 1 - depth a frame ago, and the nearest one of the last frames (point)
-sampler2D s4 : register(s4);   // the way of characters and moving things (pixels), 1 - depth then, and now (point)
-sampler2D s6 : register(s6);   // the history again (point): its alpha holds frames + 32 * age + 512 * came back + 1024 * moved by itself
+sampler2D s4 : register(s4);   // the way of characters and moving things (pixels), 1 - depth then, and now, below 0 for grass and leaves (point)
+sampler2D s6 : register(s6);   // the history again (point): its alpha holds frames + 32 * age + 512 * came back + 1024 * moved by itself (both: grass, a leaf)
 float4 cPix : register(c0);    // 1/w, 1/h, w, h
 float4 cR0 : register(c1);     // clip now -> clip a frame ago, rows
 float4 cR1 : register(c2);
@@ -795,17 +795,24 @@ float2 Before(float2 uv, float z, out float zp) {                      // where 
 struct Out { float4 c0 : COLOR0; float4 c1 : COLOR1; };
 Out main(float2 uv : TEXCOORD0) {
     float2 p = cPix.xy;
-    // the nearest depth in a cross, so edges move with what is in front
+    // the nearest depth around, so edges move with what is in front. All eight neighbours: the colour box below takes them all in,
+    // and a corner left out here (they were, once) kept what had been there: rows of dots along branches and blades of grass
     float dc = D(uv), dn = dc; float2 dOff = 0;
     float t;
     t = D(uv - float2(p.x, 0)); if (t > dn) { dn = t; dOff = float2(-p.x, 0); }
     t = D(uv + float2(p.x, 0)); if (t > dn) { dn = t; dOff = float2(p.x, 0); }
     t = D(uv - float2(0, p.y)); if (t > dn) { dn = t; dOff = float2(0, -p.y); }
     t = D(uv + float2(0, p.y)); if (t > dn) { dn = t; dOff = float2(0, p.y); }
+    t = D(uv - p); if (t > dn) { dn = t; dOff = -p; }
+    t = D(uv + p); if (t > dn) { dn = t; dOff = p; }
+    t = D(uv + float2(p.x, -p.y)); if (t > dn) { dn = t; dOff = float2(p.x, -p.y); }
+    t = D(uv + float2(-p.x, p.y)); if (t > dn) { dn = t; dOff = float2(-p.x, p.y); }
     float zExp;
     float2 pd = Before(uv + dOff, dn, zExp);
     float4 mv = tex2Dlod(s4, float4(uv + dOff, 0, 0));
-    float has = cT.z * (mv.a > 0.0 && abs(mv.a - dn) < 0.02 * dn ? 1.0 : 0.0);       // something that has motion of its own
+    float has = cT.z * (mv.a != 0.0 && abs(abs(mv.a) - dn) < 0.02 * dn ? 1.0 : 0.0);  // something that has motion of its own
+    float soft = has * (mv.a < 0.0 ? 1.0 : 0.0);                                     // grass and leaves
+    const float softNow = soft;
     float2 po = uv + dOff + mv.xy * p;
     float own = has * saturate((length((po - pd) * cPix.zw) - 0.05) * 8.0);           // and does move, not only with the camera
     pd = lerp(pd, po, has); zExp = lerp(zExp, mv.b, has);
@@ -834,15 +841,31 @@ Out main(float2 uv : TEXCOORD0) {
     float mem = floor(tex2Dlod(s6, float4(at, 0, 0)).a + 0.5);
     float was = mem >= 1024.0 ? 1.0 : 0.0; mem -= was * 1024.0;          // something that moved by itself was here
     float rec = mem >= 512.0 ? 1.0 : 0.0; mem -= rec * 512.0;
+    soft = max(soft, was * rec); rec *= 1.0 - was;                      // (and it was grass or a leaf)
     float age = floor(mem / 32.0), n = mem - age * 32.0;
     float held = tex2Dlod(s3, float4(at, 0, 0)).g;
-    float unused;
-    float vh = max(vel, length((Before(uv, held, unused) - uv) * cPix.zw));   // the motion of what was here, too
+    float then;
+    float2 from = Before(uv, held, then);                               // the motion of what was here, too
+    float vh = max(vel, length((from - uv) * cPix.zw)), with = 0.0;
+    [branch] if (held > zExp * 1.05 + 5e-6 && length((from - prev) * cPix.zw) > 0.5) {
+        // What the pixel remembers moves on without it (a branch before the sky). Is it here now? It is if it was where it must
+        // have come from; if not, forget it, or everything that passes leaves its colours behind.
+        float2 at2 = (floor(from * cPix.zw) + 0.5) * p;
+        float hb = tex2Dlod(s3, float4(at2, 0, 0)).g;
+        if (abs(hb - then) < cK.w * 1.5 * max(hb, 1e-4) && saturate(from.x) == from.x && saturate(from.y) == from.y) {
+            float me = floor(tex2Dlod(s6, float4(at2, 0, 0)).a + 0.5); me = fmod(me, 1024.0);
+            rec = me >= 512.0 ? 1.0 - was : 0.0; me = fmod(me, 512.0); age = floor(me / 32.0); n = me - age * 32.0; held = hb; with = 1.0;
+        } else { held = 0.0; rec = 0.0; age = 0.0; vh = vel; }
+    }
     // was this point there a frame ago?
     float2 b0 = (floor(pd * cPix.zw - 0.5) + 0.5) * p;
     float4 dd = float4(P(b0), P(b0 + float2(p.x, 0)), P(b0 + float2(0, p.y)), P(b0 + p));
     float4 df = abs(dd - zExp) / max(dd, 1e-4);          // (beyond a kilometer the colors decide)
     float best = min(min(df.x, df.y), min(df.z, df.w));
+    // a history read from four pixels of which some showed something else is mostly that
+    float2 fr = pd * cPix.zw - 0.5; fr -= floor(fr);
+    float bad = dot(float4((1.0 - fr.x) * (1.0 - fr.y), fr.x * (1.0 - fr.y), (1.0 - fr.x) * fr.y, fr.x * fr.y), saturate((df - cK.w) / cK.w));
+    if (bad > 0.3) best = max(best, cK.w * 2.0);
     float hd = abs(held - zExp) / max(held, 1e-4);
     if (hd < cK.w * 1.5) best *= saturate(vh - 1.0);
     float moved = own < 0.5 && was > 0.5 ? 1.0 : saturate((best - cK.w) / cK.w);      // where it has gone, the history shows it: nothing of that is kept
@@ -851,19 +874,23 @@ Out main(float2 uv : TEXCOORD0) {
     float thin = moved < 0.5 ? max(gone * back, 0.5 * rec * saturate(1.0 - vh)) * (1.0 - ch) * (was > 0.5 || own > 0.0 ? 0.0 : 1.0) : 0.0;
     // the colours the history may have
     float3 mean = m1 / 9.0, sig = sqrt(abs(m2 / 9.0 - mean * mean));
-    float g = lerp(lerp(cK.x, cK.y, saturate(vel / 2.0)), cK.z, ch);
+    float g = lerp(lerp(cK.x, cK.y, saturate(vel / 2.0)), lerp(cK.z, 1.5, soft), ch);
     float still = saturate(1.0 - vh * 2.0) * (1.0 - ch);
     float3 wide = (mx - mn) * (0.25 * still) + float3(0.5, 0.25, 0.25) * thin;
     float3 bmn = lerp(max(mn, mean - g * sig), mn, still) - wide, bmx = lerp(min(mx, mean + g * sig), mx, still) + wide;
     float3 cc = 0.5 * (bmx + bmn), ex = 0.5 * (bmx - bmn) + 0.0001;
-    float3 v = ToY(History(prev)) - cc, av = abs(v / ex);
+    if (with * thin > 0.0) prev = from;
+    float3 hs = History(prev); hs = saturate(hs + 0.3 * (hs - H(prev)));               // (read again and again, it would go soft)
+    float3 v = ToY(hs) - cc, av = abs(v / ex);
     float m = max(av.x, max(av.y, av.z));
     float3 h = FromY(cc + v / max(m, 1.0));
     // the new frame's share
-    n = moved > 0.5 ? 0.0 : min(n + 1.0, 31.0);
+    // In grass almost everything was covered a frame ago. All new, it would be dots: half of what was there stays, within the
+    // colours that are there now.
+    n = moved > 0.5 ? 2.0 * soft : min(n + 1.0, 31.0);
     float least = lerp(cJ.z, cJ.w, saturate(vel / 4.0));
     least = lerp(least, max(least, cC.x), ch);
-    float a = lerp(max(1.0 / (n + 1.0), least), 1.0, moved);
+    float a = lerp(max(1.0 / (n + 1.0), least), 1.0 - 0.5 * soft, moved);
     if (m > 1.0) n = min(n, max(4.0, floor(31.0 / m)));      // a history that had to be clipped counts for less
     float wc = a / (1.0 + L(cur)), wh = (1.0 - a) / (1.0 + L(h));
     float3 r = (cur * wc + h * wh) / (wc + wh);
@@ -874,7 +901,7 @@ Out main(float2 uv : TEXCOORD0) {
         o.c1.g = held;
     } else { age = 0.0; rec = 0.0; }
     if (cT.w > 0.5) r = lerp(r, float3(moved, own, thin), 0.6 * max(moved, max(own, thin)));   // debug: red uncovered, green things that move, blue thin things
-    o.c0 = float4(r, n + 32.0 * age + 512.0 * rec + (own > 0.5 ? 1024.0 : 0.0));
+    o.c0 = float4(r, n + 32.0 * age + (own > 0.5 ? 1024.0 + 512.0 * softNow : 512.0 * rec));
     return o;
 }
 )";

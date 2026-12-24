@@ -12,7 +12,7 @@ struct Field { const char* section; const char* key; char type; size_t off; };
 static const Field kFields[] = {
     FI("Display", renderer), FI("Display", width), FI("Display", height), FI("Display", refresh),
     FI("Display", displayMode), FI("Display", renderScale), FI("Display", vsync), FI("Display", fpsCap),
-    FI("Display", showFps), FF("Camera", fov), FF("Camera", fovWeapon),
+    FI("Display", showFps), FF("Camera", fov), FF("Camera", fovWeapon), FF("Camera", fovPipboy),
     FI("Camera", idleCamera), FI("Camera", cameraShake), FI("Camera", headBob), FI("Camera", weaponSway), FI("Graphics", aaMode), FI("Graphics", taaSmaa), FI("Graphics", msaaAlpha), FI("Graphics", msaaWater),
     FF("Graphics", taaSharp), FI("Graphics", aniso), FF("Graphics", lodBias), FI("Graphics", distObjects),
     FI("Graphics", distActors), FI("Graphics", distItems), FI("Graphics", distLand), FI("Graphics", distTrees),
@@ -75,7 +75,7 @@ void SettingsLoad() {
             if (f.type == 'i') *(int*)((char*)&s + f.off) = _wtoi(buf); else *(float*)((char*)&s + f.off) = (float)_wtof(buf);
         }
     }
-    Keep(s.renderScale, 50, 200); Keep(s.aaMode, 0, 11); Keep(s.taaSharp, 0.f, 1.f); Keep(s.fov, 50.f, 120.f); Keep(s.fovWeapon, 40.f, 90.f);
+    Keep(s.renderScale, 50, 200); Keep(s.aaMode, 0, 11); Keep(s.taaSharp, 0.f, 1.f); Keep(s.fov, 50.f, 120.f); Keep(s.fovWeapon, 40.f, 90.f); Keep(s.fovPipboy, 41.f, 80.f);
     Keep(s.displayMode, 0, 2); Keep(s.shadowRes, 512, 4096); Keep(s.vibration, 0.f, 2.f); Keep(s.fpsCap, 0, 1000); Keep(s.sprintSpeed, 1.1f, 2.f); Keep(s.autosave, 0, 120); Keep(s.shoulder, 0, 3); Keep(s.contact, 0, 2); Keep(s.gyro, 0, 2); Keep(s.gyroSpeed, 0.1f, 20.f); Keep(s.sprint, 0, 2);
     for (int* v : {&s.distObjects, &s.distActors, &s.distItems, &s.distLand, &s.distTrees, &s.distGrass, &s.distLights}) Keep(*v, 0, 2);
     g_cfg = s;

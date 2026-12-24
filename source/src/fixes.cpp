@@ -290,3 +290,38 @@ void FixesInstall() {
     if (g_cfg.fixZip && GameCodeHook((void*)0xb9bd50, (void*)&Hk_InfInit, (void**)&o_InfInit, "decompression") && GameCodeHook((void*)0xb9d230, (void*)&Hk_InfEnd, (void**)&o_InfEnd, "decompression"))
         GameCodeHook((void*)0xb9be60, (void*)&Hk_Inf, (void**)&o_Inf, "decompression");
 }
+
+// ------------------------------------------------------------------ the Pip-Boy's and the terminals' screens
+// Their pages are drawn into a picture first that is always 1280 pixels wide (LookupTextureParameters 0xaef570), but the menus' lines
+// are made thinner the higher the resolution is: two pixels of the screen. At 3840x2160 that is two thirds of a pixel of the picture,
+// and every third line fell between its pixels: outlines around the buttons had no right side. The picture is as wide as the screen now.
+extern bool g_dbgSmallPip; bool g_dbgSmallPip = false;
+void MenuPictureSize(int w) {
+    const uint32_t v = g_dbgSmallPip ? 1280u : (uint32_t)std::min(std::max(w, 1280), 4096);
+    static const uint8_t is[3] = {0xc7, 0x45, 0x00};           // mov dword ptr [ebp], 1280
+    for (uint32_t at : {0xaeffd6u, 0xaf0169u}) { const uint32_t now = *(const uint32_t*)(at + 3); if (memcmp((const void*)at, is, 3) || (now != 1280 && (now < 1280 || now > 4096))) { Log("The Pip-Boy's picture: unexpected code at %06X", at); return; } if (now != v) WriteMem((void*)(at + 3), &v, 4); }
+    // Lists, notes and maps are cut off at their windows' edges, reckoned in the page's pixels: 1280 wide in the engine (0x61A690, 0x61A6A0).
+    static float wide; static double high; wide = (float)v; high = v;
+    static const uint8_t a[2] = {0xd9, 0x05}; const float* pw = &wide; const double* ph = &high;
+    if (!memcmp((const void*)0x61a690, a, 2) && *(const uint8_t*)0x61a696 == 0xc3) WriteMem((void*)0x61a692, &pw, 4); else Log("The Pip-Boy's windows: unexpected code");
+    if (*(const uint16_t*)0x61a711 == 0x0ddc) WriteMem((void*)0x61a713, &ph, 4); else Log("The Pip-Boy's windows: unexpected code");
+    Log("The Pip-Boy's and the terminals' pages are drawn %u pixels wide", v);
+}
+// The local map is made of pictures of the land from above, 128 pixels square for a cell, which a page 3840 pixels wide shows fourteen
+// times as large (LookupTextureParameters, cases 0x1b to 0x1d). At 512, the size the engine itself uses for pictures of the maps, walls are lines; at
+// 1024 the lines get too thin and faint.
+int g_dbgMap = 0;
+void LocalMapSize() {
+    const uint32_t v = g_dbgMap ? (uint32_t)g_dbgMap : 512u;
+    for (uint32_t at : {0xaf0288u, 0xaf02b9u}) { const uint32_t now = *(const uint32_t*)(at + 1); if (*(const uint8_t*)at != 0x05 || (now & (now - 1)) || now < 128 || now > 2048) { Log("The local map: unexpected code at %06X", at); return; } if (now != v) WriteMem((void*)(at + 1), &v, 4); }
+}
+// The lines themselves: two pixels of the screen at any resolution, which at 3840x2160 is half as wide as the menus were drawn for.
+// Not thinner than they are at 2560x1440 (globals.xml, _line_thickness; the menus' lines are reckoned from it).
+void MenuLines() {
+    static uint32_t n = 0; if (n++ % 30 || g_dbgSmallPip) return;
+    uint8_t *im = *(uint8_t**)0x1075b24, *g = im ? *(uint8_t**)(im + 0xa0) : nullptr; if (!g) return;
+    static uint32_t trait = 0; if (!trait) trait = ((uint32_t (__cdecl*)(const char*))0xbea9e0)("_line_thickness");
+    if (trait == 0x80000000u || !trait) return;
+    const float now = ((float (__thiscall*)(void*, uint32_t))0xbecf40)(g, trait);
+    if (now > 0.05f && now < 1.3f) { ((void (__thiscall*)(void*, uint32_t, float, int))0xbee190)(g, trait, 4.f / 3.f, 1); static bool said = false; if (!said) { said = true; Log("The menus' lines: %.2f wide, now %.2f", now, 4.f / 3.f); } }
+}

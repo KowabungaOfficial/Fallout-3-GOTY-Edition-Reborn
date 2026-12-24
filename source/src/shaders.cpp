@@ -435,25 +435,93 @@ float4 main(float2 uv : TEXCOORD0, float4 at : TEXCOORD1, float4 light : TEXCOOR
 #endif
 }
 )";
-bool PixelShaderCode2(const std::string& src, std::vector<uint8_t>& out); bool PixelShaderCode(const std::string& src, std::vector<uint8_t>& out);
+// The interface: every sign, letter and picture is a rectangle of a texture made for a screen 960 lines high. On a larger one the
+// graphics card stretches them, and edges come out in soft steps: letters at 3840x2160 are more than twice their size. Here each
+// pixel of the screen looks along the edges of the picture instead (AMD's FidelityFX Super Resolution 1, "EASU", MIT licence:
+// twelve texels, weighted along the edge's direction), so letters and lines are drawn as fine as the screen is. What is not
+// stretched stays as it was.
+static const char* kTilePs = R"(
+sampler2D s0 : register(s0);
+sampler2D s1 : register(s1);
+float4 cColor : register(c0);
+float4 cT : register(c28);       // the picture's width and height, one texel; w < 0: off
+float4 T(float2 p) { return tex2Dlod(s0, float4((p + 0.5) * cT.zw, 0, 0)); }
+float Lu(float4 c) { return (dot(c.rgb, 0.3333) + 1.0) * c.a; }
+void Set(inout float2 dir, inout float len, float w, float a, float b, float c, float d, float e) {
+    float dx = d - b, dy = e - a;
+    float lx = saturate(abs(dx) / max(max(abs(d - c), abs(c - b)), 1e-5)), ly = saturate(abs(dy) / max(max(abs(e - c), abs(c - a)), 1e-5));
+    dir += float2(dx, dy) * w; len += dot(float2(lx, ly), float2(lx, ly)) * w;
+}
+void Tap(inout float4 sum, inout float all, float2 off, float2 dir, float2 len, float lob, float clp, float4 c) {
+    float2 v = float2(dot(off, dir), dot(off, float2(-dir.y, dir.x))) * len; float d2 = min(dot(v, v), clp);
+    float wb = 0.4 * d2 - 1.0, wa = lob * d2 - 1.0; wb *= wb; wa *= wa; wb = 1.5625 * wb - 0.5625; float w = wb * wa; sum += c * w; all += w;
+}
+float4 Picture(float2 uv) {
+    float4 plain = tex2D(s0, uv); float2 at = uv * cT.xy, gx = ddx(at), gy = ddy(at); float step = sqrt(max(dot(gx, gx), dot(gy, gy)));     // texels from one pixel to the next
+    float much = saturate((0.95 - step) * 8.0);
+    [branch] if (much <= 0.0 || cT.x < 1.0) return plain;
+    float2 pp = at - 0.5, fp = floor(pp); pp -= fp;
+    float4 b = T(fp + float2(0, -1)), c = T(fp + float2(1, -1)), e = T(fp + float2(-1, 0)), f = T(fp), g = T(fp + float2(1, 0)), h = T(fp + float2(2, 0)),
+           i = T(fp + float2(-1, 1)), j = T(fp + float2(0, 1)), k = T(fp + float2(1, 1)), l = T(fp + float2(2, 1)), n = T(fp + float2(0, 2)), o = T(fp + float2(1, 2));
+    float bL = Lu(b), cL = Lu(c), eL = Lu(e), fL = Lu(f), gL = Lu(g), hL = Lu(h), iL = Lu(i), jL = Lu(j), kL = Lu(k), lL = Lu(l), nL = Lu(n), oL = Lu(o);
+    float2 dir = 0; float len = 0;
+    Set(dir, len, (1.0 - pp.x) * (1.0 - pp.y), bL, eL, fL, gL, jL); Set(dir, len, pp.x * (1.0 - pp.y), cL, fL, gL, hL, kL);
+    Set(dir, len, (1.0 - pp.x) * pp.y, fL, iL, jL, kL, nL); Set(dir, len, pp.x * pp.y, gL, jL, kL, lL, oL);
+    float r2 = dot(dir, dir); dir = r2 < 3e-5 ? float2(1, 0) : dir / sqrt(max(r2, 3e-5));
+    len = len * 0.5; len *= len;
+    float stretch = 1.0 / max(abs(dir.x), abs(dir.y)); float2 len2 = float2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len); float lob = 0.5 - 0.29 * len, clp = 1.0 / lob;
+    float4 sum = 0; float all = 0;
+#define TAP(X, Y, C) Tap(sum, all, float2(X, Y) - pp, dir, len2, lob, clp, C);
+    TAP(0, -1, b) TAP(1, -1, c) TAP(-1, 1, i) TAP(0, 1, j) TAP(0, 0, f) TAP(-1, 0, e) TAP(1, 1, k) TAP(2, 1, l) TAP(2, 0, h) TAP(1, 0, g) TAP(1, 2, o) TAP(0, 2, n)
+    float4 q = clamp(sum / all, min(min(f, g), min(j, k)), max(max(f, g), max(j, k)));
+    return lerp(plain, q, much);
+}
+#ifdef MASK
+float4 main(float2 uv : TEXCOORD0, float2 uv1 : TEXCOORD1) : COLOR { float4 c = Picture(uv) * cColor; return float4(c.rgb, c.a * tex2D(s1, uv1).x); }
+#elif defined(VERTEX)
+float4 main(float2 uv : TEXCOORD0, float4 v : COLOR0) : COLOR { float4 c = Picture(uv); return float4(c.rgb * cColor.rgb, c.a * v.a); }
+#else
+float4 main(float2 uv : TEXCOORD0) : COLOR { return Picture(uv) * cColor; }
+#endif
+)";
+// The Pip-Boy's and the terminals' screens (ISIFSCANBLEND.pso): the page, its glow, the lines and a band that wanders. The glow
+// was nine copies of the page around each point, some pixels of the page apart; now that the page is finer (fixes.cpp) it takes
+// twenty-five over the same width.
+static const char* kScreenPs = R"(
+sampler2D s0 : register(s0); sampler2D s1 : register(s1); sampler2D s2 : register(s2); sampler2D s3 : register(s3);
+float4 c0_ : register(c0); float4 c1_ : register(c1); float4 c2_ : register(c2); float4 c3_ : register(c3);
+float4 cK : register(c28);       // how much finer the page is
+float4 main(float2 uv : TEXCOORD0) : COLOR {
+    float z = uv.y + c0_.y; float2 p = float2(uv.x, z <= c0_.z ? z : z - c0_.z), d = c3_.xy * cK.x;
+    const float W[5] = {0.16, 0.2133, 0.2534, 0.2133, 0.16};
+    float4 glow = 0;
+    [unroll] for (int y = 0; y < 5; ++y) [unroll] for (int x = 0; x < 5; ++x) glow += tex2D(s0, p + d * float2(x - 2, y - 2) * 0.6) * (W[x] * W[y]);
+    float4 r = glow * c0_.x * c2_ + tex2D(s1, p);
+    if (c1_.x > 0) r.rgb += tex2D(s3, float2(0.5, uv.y * c1_.x - c1_.y + 1.0)).rgb * c1_.z * c2_.rgb * 0.35;
+    return c0_.w > 0 ? r * tex2D(s2, uv * c0_.w) : r;
+}
+)";
+bool PixelShaderCode2(const std::string& src, std::vector<uint8_t>& out); bool PixelShaderCode(const std::string& src, std::vector<uint8_t>& out); bool VertexShaderCode(const std::string& src, std::vector<uint8_t>& out);
+static IDirect3DPixelShader9 *s_tile[3] = {}, *s_screen = nullptr; static IDirect3DVertexShader9* s_tileVs = nullptr; static bool s_tileTried = false, s_screenTried = false; int g_tileOff = 0;
 static IDirect3DPixelShader9* s_shadow[2] = {}; int g_shadowDbg = 0;
 static IDirect3DPixelShader9 *s_final[4] = {}, *s_noHaze = nullptr;
 static IDirect3DDevice9* s_fxDev = nullptr;
 static bool s_fxFailed = false;
 int g_hdrLog = 0;                                               // debug: 1 write down the last shader's numbers
 static float s_fixedLum = 0;
-enum { FX_NONE, FX_FINAL, FX_FINALCIN, FX_REFRACT, FX_SHADOW, FX_SHADOWA };
+enum { FX_NONE, FX_FINAL, FX_FINALCIN, FX_REFRACT, FX_SHADOW, FX_SHADOWA, FX_TILE, FX_TILEMASK, FX_TILEVERTEX, FX_SCREEN };
 static int s_fx = FX_NONE;
 static int FxOf(const std::string& n) {
     if (n.compare(0, 18, "ISHDRBLENDINSHADER") == 0) return n.compare(0, 21, "ISHDRBLENDINSHADERCIN") == 0 ? FX_FINALCIN : FX_FINAL;
     if (n == "SLS2156.pso") return FX_SHADOW;
     if (n == "SLS2157.pso") return FX_SHADOWA;
+    if (n == "TILE1000.pso") return FX_TILE; if (n == "TILE1001.pso") return FX_TILEMASK; if (n == "TILE1002.pso") return FX_TILEVERTEX; if (n == "ISIFSCANBLEND.pso") return FX_SCREEN;
     return n.compare(0, 9, "ISREFRACT") == 0 ? FX_REFRACT : FX_NONE;
 }
 int g_dbgPlain = 0;                                             // debug: 1 the plain shadow filter, 2 the occlusion as without TAA
 static bool FxReady(IDirect3DDevice9* d) {
     static int plain = 0; if (plain != (g_dbgPlain & 1)) { plain = g_dbgPlain & 1; s_noHaze = nullptr; }
-    if (s_fxDev != d) { s_fxDev = d; s_final[0] = s_final[1] = s_final[2] = s_final[3] = s_noHaze = s_shadow[0] = s_shadow[1] = nullptr; s_fxFailed = false; }
+    if (s_fxDev != d) { s_fxDev = d; s_final[0] = s_final[1] = s_final[2] = s_final[3] = s_noHaze = s_shadow[0] = s_shadow[1] = s_tile[0] = s_tile[1] = s_tile[2] = s_screen = nullptr; s_tileVs = nullptr; s_fxFailed = s_tileTried = s_screenTried = false; }
     if (s_fxFailed) return false;
     if (s_noHaze) return true;
     const bool was = g_modDraw; g_modDraw = true; std::vector<uint8_t> c;
@@ -473,13 +541,38 @@ static std::map<std::string, int> s_passes; static volatile bool s_passLog = fal
 std::string PassList(int ms) { s_passes.clear(); s_passLog = true; Sleep(ms); s_passLog = false; Sleep(30); std::string r; for (auto& p : s_passes) r += p.first + " x" + std::to_string(p.second) + "\n"; return r; }
 static IDirect3DDevice9* s_lastSeen = nullptr;                // the device the last shader has run on
 bool ShadersLastAo() { return s_lastSeen && s_lastSeen == s_fxDev && s_final[2] && s_final[3]; }
+static IDirect3DPixelShader9* TileShader(IDirect3DDevice9* d, int kind) {
+    if (!FxReady(d)) return nullptr;
+    if (!s_tileTried) {
+        s_tileTried = true; const bool was = g_modDraw; g_modDraw = true; std::vector<uint8_t> c; const char* const def[3] = {"", "#define MASK\n", "#define VERTEX\n"}; bool ok = true;
+        for (int i = 0; i < 3 && ok; ++i) ok = PixelShaderCode(std::string(def[i]) + kTilePs, c) && SUCCEEDED(d->CreatePixelShader((const DWORD*)c.data(), &s_tile[i]));
+        // Windows' own Direct3D wants a vertex shader of the same version with it: the game's does no more than this
+        if (ok && !g_usingDxvk) ok = VertexShaderCode("float4 M[4] : register(c0); struct O { float4 p : POSITION; float2 a : TEXCOORD0; float2 b : TEXCOORD1; }; O main(float4 p : POSITION, float2 uv : TEXCOORD0) { O o; o.p = float4(dot(M[0], p), dot(M[1], p), dot(M[2], p), dot(M[3], p)); o.a = o.b = uv; return o; }", c) && SUCCEEDED(d->CreateVertexShader((const DWORD*)c.data(), &s_tileVs));
+        g_modDraw = was; if (!ok) { s_tile[0] = s_tile[1] = s_tile[2] = nullptr; Log("Interface: its letters and signs stay as the game stretches them"); }
+    }
+    if (!g_usingDxvk && kind) return nullptr;
+    return s_tile[kind];
+}
 struct FxSwap {
-    IDirect3DDevice9* d; IDirect3DPixelShader9* old = nullptr; bool ao = false;
+    IDirect3DDevice9* d; IDirect3DPixelShader9* old = nullptr; IDirect3DVertexShader9* oldVs = nullptr; bool ao = false;
     explicit FxSwap(IDirect3DDevice9* dev) : d(dev) {
         if (s_passLog && s_curPs && s_curPs->compare(0, 2, "IS") == 0) ++s_passes[*s_curPs];
         if (s_fx == FX_NONE) return;
         IDirect3DPixelShader9* to = nullptr;
-        if (s_fx >= FX_SHADOW) {
+        if (s_fx == FX_SCREEN) {
+            if (g_tileOff & 2 || !FxReady(d)) return;
+            if (!s_screenTried) { s_screenTried = true; const bool was = g_modDraw; g_modDraw = true; std::vector<uint8_t> c; if (!PixelShaderCode2(kScreenPs, c) || FAILED(d->CreatePixelShader((const DWORD*)c.data(), &s_screen))) { s_screen = nullptr; Log("The Pip-Boy's screen: its glow stays as the game draws it"); } g_modDraw = was; }
+            IDirect3DBaseTexture9* t = nullptr; d->GetTexture(0, &t); D3DSURFACE_DESC sd = {}; if (t) { if (t->GetType() == D3DRTYPE_TEXTURE) ((IDirect3DTexture9*)t)->GetLevelDesc(0, &sd); t->Release(); }
+            if (!s_screen || !sd.Width) return;
+            const float x[4] = {sd.Width / 1280.f, 0, 0, 0}; d->SetPixelShaderConstantF(28, x, 1); to = s_screen;
+        } else if (s_fx >= FX_TILE) {
+            if (g_bbH <= 1000 || g_tileOff & 1) return;                       // nothing is stretched
+            to = TileShader(d, s_fx - FX_TILE); if (!to) return;
+            IDirect3DBaseTexture9* t = nullptr; d->GetTexture(0, &t); D3DSURFACE_DESC sd = {}; if (t) { if (t->GetType() == D3DRTYPE_TEXTURE) ((IDirect3DTexture9*)t)->GetLevelDesc(0, &sd); t->Release(); }
+            if (!sd.Width) return;
+            const float x[4] = {(float)sd.Width, (float)sd.Height, 1.f / sd.Width, 1.f / sd.Height}; d->SetPixelShaderConstantF(28, x, 1);
+            if (s_tileVs) { d->GetVertexShader(&oldVs); o_SetVS(d, s_tileVs); }
+        } else if (s_fx >= FX_SHADOW) {
             if (!g_cfg.shadowSoft || !FxReady(d)) return;
             static uint32_t n = 0; static int last = -1; if (last != (int)g_stage) { last = g_stage; ++n; }
             const float x[4] = {1.f / std::max(256, g_cfg.shadowRes), (TaaOn() || g_cfg.aaMode == 7) ? (n % 64) * 0.0137f : 0.f, (float)g_shadowDbg, 0}; d->SetPixelShaderConstantF(28, x, 1);
@@ -516,13 +609,13 @@ struct FxSwap {
         }
         d->GetPixelShader(&old); o_SetPS(d, to);
     }
-    ~FxSwap() { if (old) { o_SetPS(d, old); old->Release(); } if (ao) SceneAoUnbind(d); }
+    ~FxSwap() { if (old) { o_SetPS(d, old); old->Release(); } if (oldVs) { o_SetVS(d, oldVs); oldVs->Release(); } if (ao) SceneAoUnbind(d); }
 };
 
 // ------------------------------------------------------------------ hooks
-static struct { void* p; const std::string* name; int fx; bool water; } s_psFast[256];         // what was looked up last, by the shader's address
+static struct { void* p; const std::string* name; int fx; bool water, light; } s_psFast[256];         // what was looked up last, by the shader's address
 static struct { void* p; const std::string* name; const VsPlace* at; } s_vsFast[256];
-static bool s_water = false;
+static bool s_water = false, s_unlit = false;
 static inline uint32_t Slot(const void* p) { const uint32_t v = (uint32_t)(uintptr_t)p; return (v >> 4 ^ v >> 12) & 255; }
 // Which shaders place their points in their own way.
 static void Kind(Vs& v) {
@@ -557,9 +650,9 @@ static HRESULT WINAPI Hk_SetPS(IDirect3DDevice9* d, IDirect3DPixelShader9* p) {
         auto& e = s_psFast[Slot(p)];
         if (e.p != p || !e.name) {
             auto it = p ? s_ps.find(p) : s_ps.end(); e.p = p; e.name = !p ? &kNone : it == s_ps.end() ? &kUnknown : &it->second;
-            e.fx = p ? FxOf(*e.name) : FX_NONE; e.water = e.name->compare(0, 5, "WATER") == 0;
+            e.fx = p ? FxOf(*e.name) : FX_NONE; e.water = e.name->compare(0, 5, "WATER") == 0; e.light = e.name->compare(0, 7, "NOLIGHT") == 0;
         }
-        s_curPs = e.name; s_fx = e.fx; s_water = e.water;
+        s_curPs = e.name; s_fx = e.fx; s_water = e.water; s_unlit = e.light;
     }
     return o_SetPS(d, p);
 }
@@ -618,6 +711,18 @@ static HRESULT WINAPI Hk_SetVS(IDirect3DDevice9* d, IDirect3DVertexShader9* p) {
     return o_SetVS(d, p);
 }
 void AuditDraw(IDirect3DDevice9* d, int stage, const char* ps, UINT tris); void AuditPresent();
+// The glow of the Pip-Boy's lit button is a square of light in front of the panel, and the game writes its depth like a wall's: the
+// ambient occlusion then took the empty air there for a surface, and the square showed as a lighter patch around the button.
+struct GlowDepth {
+    IDirect3DDevice9* d = nullptr;
+    explicit GlowDepth(IDirect3DDevice9* dev) {
+        if (!s_unlit || !g_mainRt || !MenuModeNow()) return;
+        DWORD w = 0, b = 0, to = 0; dev->GetRenderState(D3DRS_ZWRITEENABLE, &w); if (!w) return;
+        dev->GetRenderState(D3DRS_ALPHABLENDENABLE, &b); dev->GetRenderState(D3DRS_DESTBLEND, &to); if (!b || to != D3DBLEND_ONE) return;
+        d = dev; o_SetRS(d, D3DRS_ZWRITEENABLE, FALSE);
+    }
+    ~GlowDepth() { if (d) o_SetRS(d, D3DRS_ZWRITEENABLE, TRUE); }
+};
 static HRESULT WINAPI Hk_DrawP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT s, UINT n) {
     if (g_modDraw) return o_DrawP(d, t, s, n);
     if (s_list == 2) ListDraw(d, n);
@@ -635,7 +740,7 @@ static HRESULT WINAPI Hk_DrawIP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT bv,
     if (s_list == 2) ListDraw(d, n);
     if (g_cfg.dbgRemote) AuditDraw(d, g_mainRt ? (int)g_stage : 0, s_curPs->c_str(), n);
     FxSwap fx(d);
-    WaterDraw(d);
+    WaterDraw(d); GlowDepth gd(d);
     const HRESULT hr = o_DrawIP(d, t, bv, mv, nv, s, n);
     AfterDraw(d, {true, t, bv, mv, nv, s, n});
     return hr;

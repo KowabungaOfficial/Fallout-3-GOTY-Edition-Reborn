@@ -44,6 +44,7 @@ struct Settings {
     // camera
     float fov         = 75.f;  // the world's field of view, as the game counts it (4:3 width; wider screens add to the sides)
     float fovWeapon   = 55.f;  // hands and weapon
+    float fovPipboy   = 47.f;  // the arm with the Pip-Boy while it is open
     int   idleCamera  = 1;     // the camera circling the player when nothing is pressed
     int   cameraShake = 1;
     // anti-aliasing (postfx.cpp): 0 off, 1 FXAA, 2..6 FXAA Ultra, 7 Temporal SMAA, 8 TAA, 9 to 11 MSAA 2x / 4x / 8x (the engine's own)

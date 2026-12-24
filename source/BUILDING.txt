@@ -22,8 +22,7 @@ and also needs cmake and ninja.
 
 The release's Fallout3Reborn/cache holds the mod's shaders compiled by
 d3dcompiler_47 on Windows, named by a hash of their source: a changed shader
-gets a new name and is compiled at the first start (TAA's takes about 90 s, in
-the background).
+gets a new name and is compiled at the first start, TAA's in the background.
 
 tools/fixes makes Fallout3Reborn/fixes.bin (Python 3, FALLOUT3 = the game's
 folder): python3 pack.py fixes.bin. Each fix is a line in fixes/*.py that names
@@ -139,8 +138,30 @@ fixes.cpp       bugs of the engine itself, and the things of the add-ons that
                 had none (while he is moved to another place).
   Values        kData: wrong ones in Fallout3.esm, replaced after loading and
                 only where the wrong one is still there.
+  Menus' pages  the Pip-Boy's and the terminals' pages are textures of
+                1280x720 (LookupTextureParameters 0xAEF570, at 0xAEFFD6 and
+                0xAF0169). They get the screen's width. Lists and maps are cut
+                off in the page's pixels (0x61A690, 0x61A6A0), so those two
+                functions have to say the same. _line_thickness in globals.xml
+                is two pixels of the screen; it is held at 4/3 of a unit or
+                more. The local map's pictures (cases 0x1B to 0x1D) are 512
+                instead of 128.
   Decompression the engine's inflate (0xB9BD50, 0xB9BE60, 0xB9D230) is
                 zlib-ng's. It is about a tenth faster.
+loops.cpp       animations that go round (cycle type 0). When a .kf has been
+                loaded (KFModel::InitSequence 0x4279C0), the second and the
+                last but one control point of each of its B-splines are put on
+                the mean of the slopes at both ends, so the speed does not
+                jump there. For the way over the ground, where the first and
+                last pieces are slower than the slowest in between, two points
+                more. A curve that does not end where it began is left alone.
+mist.cpp        clouds of dust, mist and swamp gas are objects like others
+                (by the names of their models). With the fog settings off they
+                are marked as not to be drawn: in the player's room once a
+                second, outside one cell a frame.
+pipart.cpp      the shadows of the Pip-Boy's round buttons: three known
+                versions of pipboyarm01.dds are recognized while Direct3D
+                reads them, and painted over in memory.
 blur.cpp        image effects start at 0x4C2700; who asked for one tells its
                 kind (a hit, a drink or radiation, V.A.T.S.). While the sum of
                 all is worked out (0x4C2170) the blur of a kind that is off is
@@ -172,6 +193,10 @@ shaders.cpp     names the game's shaders (from shaderpackage), swaps its last
                 puts the ambient occlusion on as well. Soft Highlights is in
                 this pass too: past a start value, colours come ever slower
                 towards white.
+                Menus: letters and signs that are drawn larger than their
+                pictures go through the first part of FSR 1 (EASU). The glow of
+                the Pip-Boy's lit button wrote depth, and the ambient occlusion
+                put a square around it (GlowDepth).
                 Filter: every texture with smaller sizes that the world uses
                 gets the anisotropic one, whatever the engine asks for.
                 Depth: with Vulkan it is kept the other way round (1 near, 0
@@ -182,7 +207,11 @@ shaders.cpp     names the game's shaders (from shaderpackage), swaps its last
 postfx.cpp      FXAA, SMAA, Temporal SMAA, TAA, the Picture page. With TAA the
                 game's last pass draws into a texture instead of the back
                 buffer. SMAA fills in what TAA has no history for, in squares
-                of 32 x 32 pixels that have such places.
+                of 32 x 32 pixels that have such places. TAA remembers what
+                is thinner than a pixel, so that it does not flicker. What it
+                remembers goes along with the thing: a pixel a branch has left
+                asks the place the branch came from, and forgets it when it
+                was not there.
 nativemenu.cpp  the pages in the game's Settings: entries are the game's own
                 option objects, made at 0x681D60 and shown by 0x67F920. The
                 Pip-Boy's pages are made again when controller and keyboard
@@ -288,7 +317,8 @@ console says (tell), how many data fixes were applied (records), the list of
 saves (saves), where a creature goes (mark, follow), how bright the last lights
 of explosions and shots were (lights), who is near and how big (actors) and how
 the loading picture gets on (turns), the state of the Extras and the loot list
-(play), how fast each clock goes against the wall (clocks), the game's fonts
+(play), how evenly people and creatures move (anim), the parts of the menus
+(tiles), what has been put away as mist (mist), how fast each clock goes against the wall (clocks), the game's fonts
 (fonts), a turning controller (sdlpad 1, gyro, angle), how long people keep
 their guard up (blocks), a console line for everybody near (each). oldfix 1
 switches the engine fixes of versions 1.07 and 1.08 off to compare. probe.cpp
