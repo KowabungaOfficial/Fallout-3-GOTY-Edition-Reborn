@@ -4,6 +4,7 @@
 //    the menu button combo, and block game input while the menu is open.
 //  * Keyboard and mouse come through DirectInput 8; those devices are muted while the menu is open.
 #include "common.h"
+#include "third/GamepadMotion.hpp"
 #include <SDL3/SDL.h>
 #include <map>
 #include <vector>
@@ -138,19 +139,36 @@ static void SdlClose(SDL_JoystickID id) {
         }
 }
 
-// Aiming by turning the controller (DualShock 4, DualSense, Switch). Each report is the speed it turns with; the sums go to the
-// player's view (play.cpp). Lying still, the sensor has a small speed of its own: that is found and taken off by itself.
-static float s_turned[2] = {}; float g_gyroTest[2] = {};
+// Aiming by turning the controller (DualShock 4, DualSense, Switch): like a mouse, it turns the view directly (play.cpp). At speed 1.00
+// the view turns as far as the controller does. GamepadMotionHelpers by Julian "Jibb" Smart works out how it lies in the hand, from its
+// turning and from where down is, and what the sensor reports although it lies still: that is found by itself whenever it does lie
+// still, or by hand (Settings, Controller, Gyro Calibration).
+// Which way counts: player space (turning it about the upright, however it is held, and leaning it does the same), world space (only
+// the upright), local yaw (its own axis, flat in the hand) or local roll (leaning it like a wheel).
+static GamepadMotion s_motion; static SDL_JoystickID s_motionOf = 0; static float s_accel[3] = {0, 1, 0}; static volatile LONG s_calAsk = 0; static DWORD s_calFrom = 0; int g_calibrating = 0;      // g_calibrating: 1 it is being done, 2 it has just been done
+static float s_turned[2] = {}; float g_gyroTest[3] = {}, g_gyroGravity[3] = {0, 1, 0}, g_gyroSum[2] = {};
+void GyroCalibrate() { InterlockedExchange(&s_calAsk, 1); }
 static void GyroReport(const SDL_GamepadSensorEvent& e) {
-    static Uint64 last = 0; static float bias[3] = {}, mean[3] = {}, still = 0;
-    const Uint64 at = e.sensor_timestamp ? e.sensor_timestamp : e.timestamp; const float dt = last && at > last ? std::min(0.05f, (float)((at - last) * 1e-9)) : 0.f; last = at; if (dt <= 0) return;
-    const float k = 1.f - expf(-dt * 4.f); bool calm = true; float w[3], m = 0;
-    for (int i = 0; i < 3; ++i) { if (fabsf(e.data[i] - mean[i]) > 0.009f || fabsf(mean[i]) > 0.06f) calm = false; mean[i] += (e.data[i] - mean[i]) * k; }
-    still = calm ? still + dt : 0; if (still > 1.f) for (int i = 0; i < 3; ++i) bias[i] = mean[i];
-    for (int i = 0; i < 3; ++i) { w[i] = e.data[i] - bias[i]; m += w[i] * w[i]; }
-    m = sqrtf(m); const float fine = std::min(1.f, m / 0.035f);             // the hand's trembling counts less
-    s_turned[0] += w[1] * fine * dt; s_turned[1] += w[0] * fine * dt;        // to the left, up
+    if (e.sensor == SDL_SENSOR_ACCEL) { for (int i = 0; i < 3; ++i) s_accel[i] = e.data[i] / SDL_STANDARD_GRAVITY; return; }
+    if (s_motionOf != e.which) { s_motionOf = e.which; s_motion.Reset(); s_motion.SetCalibrationMode(GamepadMotionHelpers::CalibrationMode::Stillness | GamepadMotionHelpers::CalibrationMode::SensorFusion); }
+    static Uint64 last = 0; const Uint64 at = e.sensor_timestamp ? e.sensor_timestamp : e.timestamp; const float dt = last && at > last ? std::min(0.05f, (float)((at - last) * 1e-9)) : 0.f; last = at; if (dt <= 0) return;
+    if (InterlockedExchange(&s_calAsk, 0)) { s_calFrom = GetTickCount() | 1; g_calibrating = 1; s_motion.PauseContinuousCalibration(); s_motion.SetCalibrationMode(GamepadMotionHelpers::CalibrationMode::Manual); }
+    if (s_calFrom) {                                                      // a second to put it down, two to listen
+        const DWORD t = GetTickCount() - s_calFrom; static bool on = false;
+        if (t > 1000 && !on) { on = true; s_motion.ResetContinuousCalibration(); s_motion.StartContinuousCalibration(); }
+        if (t > 3000) { on = false; s_motion.PauseContinuousCalibration(); s_calFrom = 0; float x, y, z; s_motion.GetCalibrationOffset(x, y, z); s_motion.SetCalibrationMode(GamepadMotionHelpers::CalibrationMode::Stillness | GamepadMotionHelpers::CalibrationMode::SensorFusion); s_motion.SetAutoCalibrationConfidence(1.f); Log("Gyro calibrated: %.3f %.3f %.3f degrees a second", x, y, z); g_calibrating = 2; }
+    }
+    // A sensor at rest reports a few degrees a second at most: anything faster is a hand, however evenly it turns, and nothing to learn from.
+    { static bool rest = true; const float most = 5.f / 57.29578f; const bool now = fabsf(e.data[0]) < most && fabsf(e.data[1]) < most && fabsf(e.data[2]) < most;
+      if (!s_calFrom && now != rest) { rest = now; s_motion.SetCalibrationMode(now ? GamepadMotionHelpers::CalibrationMode::Stillness | GamepadMotionHelpers::CalibrationMode::SensorFusion : GamepadMotionHelpers::CalibrationMode::Manual); } }
+    const float deg = 57.29578f; s_motion.ProcessMotion(e.data[0] * deg, e.data[1] * deg, e.data[2] * deg, s_accel[0], s_accel[1], s_accel[2], dt);
+    if (s_calFrom) return;
+    float x = 0, y = 0, z = 0;
+    if (g_cfg.gyroSpace == 0) s_motion.GetPlayerSpaceGyro(x, y); else if (g_cfg.gyroSpace == 1) s_motion.GetWorldSpaceGyro(x, y);
+    else { s_motion.GetCalibratedGyro(x, y, z); if (g_cfg.gyroSpace == 3) y = z; }
+    s_turned[0] += y / deg * dt; s_turned[1] += x / deg * dt; g_gyroSum[0] += y * dt; g_gyroSum[1] += x * dt;      // to the left, up
 }
+bool GyroThere() { Lock(); const bool r = s_cur >= 0 && s_cur < (int)s_pads.size() && s_pads[s_cur].gyro == 1; Unlock(); return r; }
 bool GyroTake(float* turned) { Lock(); const bool any = s_turned[0] != 0 || s_turned[1] != 0; memcpy(turned, s_turned, 8); s_turned[0] = s_turned[1] = 0; Unlock(); return any; }
 static void SdlUpdate() {
     if (!g_cfg.padExtra || s_sdlFailed) return;
@@ -192,11 +210,11 @@ static void SdlUpdate() {
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_JOYSTICK_ADDED) added = true;
         if (e.type == SDL_EVENT_GAMEPAD_REMOVED) SdlClose(e.gdevice.which);
-        if (e.type == SDL_EVENT_GAMEPAD_SENSOR_UPDATE && e.gsensor.sensor == SDL_SENSOR_GYRO && s_cur >= 0 && s_cur < (int)s_pads.size() && e.gsensor.which == s_pads[s_cur].id) GyroReport(e.gsensor);
+        if (e.type == SDL_EVENT_GAMEPAD_SENSOR_UPDATE && (e.gsensor.sensor == SDL_SENSOR_GYRO || e.gsensor.sensor == SDL_SENSOR_ACCEL) && s_cur >= 0 && s_cur < (int)s_pads.size() && e.gsensor.which == s_pads[s_cur].id) GyroReport(e.gsensor);
     }
     for (auto& p : s_pads) if (p.gyro >= 0 && p.gyro != (g_cfg.gyro != 0)) {      // only while it is wanted: it costs the controller's battery
         if (!SDL_GamepadHasSensor(p.gc, SDL_SENSOR_GYRO)) p.gyro = -1;
-        else { p.gyro = g_cfg.gyro != 0; Log("Controller %s: turning %s", p.name.c_str(), !SDL_SetGamepadSensorEnabled(p.gc, SDL_SENSOR_GYRO, p.gyro != 0) ? "not reported" : p.gyro ? "reported" : "off"); }
+        else { p.gyro = g_cfg.gyro != 0; if (SDL_GamepadHasSensor(p.gc, SDL_SENSOR_ACCEL)) SDL_SetGamepadSensorEnabled(p.gc, SDL_SENSOR_ACCEL, p.gyro != 0); Log("Controller %s: turning %s", p.name.c_str(), !SDL_SetGamepadSensorEnabled(p.gc, SDL_SENSOR_GYRO, p.gyro != 0) ? "not reported" : p.gyro ? "reported" : "off"); }
     }
     if (added) SdlOpenNew(true);
     SDL_UpdateGamepads();
@@ -361,7 +379,7 @@ static void PadTestFrame() {
                 desc.product_id = kinds[k - 1].pid;
                 desc.name = kinds[k - 1].name;
                 desc.userdata = (void*)kinds[k - 1].name; desc.Rumble = TestRumble;
-                static const SDL_VirtualJoystickSensorDesc sensor = {SDL_SENSOR_GYRO, 250.f}; if (k < 3) { desc.nsensors = 1; desc.sensors = &sensor; }
+                static const SDL_VirtualJoystickSensorDesc sensors[2] = {{SDL_SENSOR_GYRO, 250.f}, {SDL_SENSOR_ACCEL, 250.f}}; if (k < 3) { desc.nsensors = 2; desc.sensors = sensors; }
                 const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
                 Log("Pad test: %s plugged in%s", kinds[k - 1].name, id ? "" : " - failed");
                 if (id && SDL_OpenJoystick(id)) { s_testPads[k] = id; s_testLast = k; }   // kept open: its buttons are set below
@@ -391,7 +409,7 @@ static void PadTestFrame() {
     int rx = run == 2 ? 7000 : 0, ry = 0, lt = fg && (GetAsyncKeyState('7') & 0x8000) ? 255 : 0, rt = run || (fg && (GetAsyncKeyState('8') & 0x8000)) ? 255 : 0;
     XINPUT_GAMEPAD rp = {};
     if (g_sdlTest && RemotePad(rp)) { held = rp.wButtons; lx = rp.sThumbLX; ly = rp.sThumbLY; rx = rp.sThumbRX; ry = rp.sThumbRY; lt = rp.bLeftTrigger; rt = rp.bRightTrigger; }
-    if (g_sdlTest) { const float w[3] = {g_gyroTest[1] * 0.01745329f, g_gyroTest[0] * 0.01745329f, 0}; SDL_SendJoystickVirtualSensorData(j, SDL_SENSOR_GYRO, SDL_GetTicksNS(), w, 3); }
+    if (g_sdlTest) { const float w[3] = {g_gyroTest[1] * 0.01745329f, g_gyroTest[0] * 0.01745329f, g_gyroTest[2] * 0.01745329f}; float a[3]; for (int i = 0; i < 3; ++i) a[i] = g_gyroGravity[i] * SDL_STANDARD_GRAVITY; SDL_SendJoystickVirtualSensorData(j, SDL_SENSOR_ACCEL, SDL_GetTicksNS(), a, 3); SDL_SendJoystickVirtualSensorData(j, SDL_SENSOR_GYRO, SDL_GetTicksNS(), w, 3); }
     SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_RIGHTX, (Sint16)rx);
     SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_RIGHTY, (Sint16)(ry < -32767 ? 32767 : -ry));
     for (auto& m : btn) SDL_SetJoystickVirtualButton(j, m.b, (held & m.x) != 0);
@@ -577,8 +595,9 @@ static DWORD s_packet[4];
 // follow the hands. Its message box about it is left out (Hk_PadMessage).
 static volatile DWORD s_keysUsed = 0;
 static volatile LONG s_padInUse = 0;
+static XINPUT_GAMEPAD s_padSeen; static DWORD s_padUsedAt = 0; static LONG s_kbReads = 0;
 static bool PadInUse(bool there, const XINPUT_GAMEPAD& g) {
-    static bool was = false; static DWORD padUsed = 0;
+    static bool was = false; static DWORD& padUsed = s_padUsedAt; s_padSeen = g;
     const DWORD now = GetTickCount();
     if (there && (!was || PadUsed(g))) padUsed = now;         // plugged in, or something on it is pressed
     was = there;
@@ -616,6 +635,8 @@ static DWORD WINAPI My_XInputGetState(DWORD idx, XINPUT_STATE* st) {
     }
     return ERROR_SUCCESS;
 }
+
+void PadTell(FILE* f) { const DWORD n = GetTickCount(); const XINPUT_GAMEPAD& g = s_padSeen; fprintf(f, "pad in use %ld, used %ld ms ago, keys %ld ms ago (%ld reads of the keyboard); buttons %04x, triggers %d %d, sticks %d %d %d %d\n", s_padInUse, (long)(n - s_padUsedAt), (long)(n - s_keysUsed), s_kbReads, g.wButtons, g.bLeftTrigger, g.bRightTrigger, g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY); }      // (tests)
 
 static DWORD WINAPI My_XInputSetState(DWORD idx, XINPUT_VIBRATION* v) {
     static bool first = true;
@@ -665,6 +686,7 @@ static HRESULT WINAPI Hk_GetDeviceState(IDirectInputDevice8A* d, DWORD cb, LPVOI
         if (cb == 256) RemoteKeys((uint8_t*)data);
         else { auto m = (DIMOUSESTATE*)data; RemoteMouse(&m->lX, &m->lY, &m->lZ, m->rgbButtons); }
     }
+    if (cb == 256) ++s_kbReads;
     if (cb == 256 && SUCCEEDED(hr)) {
         struct After { uint8_t* k; ~After() { PlayKeys(k); } } after = {(uint8_t*)data};           // whichever way this ends
         const uint8_t* k = (const uint8_t*)data;

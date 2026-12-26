@@ -3,6 +3,8 @@
 // their own, adds its effects, and then the HUD. The mod keeps the world's depth before that clear (TAA needs the depth of
 // everything on screen, the ambient occlusion the world's), and puts the ambient occlusion on the world at that point:
 // after the world's lights, before bloom and the eye adaptation, never on the HUD or the weapon.
+#include <set>
+#include <string>
 #include "scene.h"
 #include <math.h>
 #include <string.h>
@@ -16,10 +18,11 @@ static IDirect3DTexture9* s_depth = nullptr;                      // the game's 
 static IDirect3DTexture9* s_msDepth = nullptr;                    // with MSAA: the scene's depth with one sample a pixel
 static UINT s_tw = 0, s_th = 0, s_dw = 0, s_dh = 0;                 // its size, and the screen's part of it
 static IDirect3DTexture9 *s_world = nullptr, *s_all = nullptr;     // R32F: the world's depth, everything's (the hands at half)
-static IDirect3DTexture9 *s_ao[2] = {}, *s_aoZ = nullptr;          // half size: occlusion, distance; distances alone, with three smaller ones
+static IDirect3DTexture9 *s_ao[2] = {}, *s_aoZ = nullptr, *s_leafZ = nullptr;          // half size: occlusion, distance; distances alone, with three smaller ones
+static IDirect3DTexture9 *s_aoRaw = nullptr, *s_aoQ = nullptr, *s_plants[2] = {};    // the occlusion before it is smoothed; a quarter of the size: the plants' part
 static IDirect3DStateBlock9* s_state = nullptr;
 static IDirect3DVertexShader9* s_vs = nullptr;
-static IDirect3DPixelShader9 *s_psCopy = nullptr, *s_psMerge = nullptr, *s_psAo[4][2] = {}, *s_psAoZ = nullptr, *s_psBlur = nullptr, *s_psApply = nullptr;
+static IDirect3DPixelShader9 *s_psCopy = nullptr, *s_psMerge = nullptr, *s_psAo[3] = {}, *s_psAoQ[3] = {}, *s_psAoZ = nullptr, *s_psBlur = nullptr, *s_psApply = nullptr, *s_psPlants = nullptr, *s_psPlantsBlur = nullptr;
 static IDirect3DDevice9* s_dev = nullptr;
 static bool s_failed = false, s_worldKept = false, s_worldDone = false;
 static float s_jx = 0, s_jy = 0, s_frus[6] = {}, s_fog[4] = {};
@@ -52,9 +55,13 @@ float4 cP : register(c0);        // 1/w, 1/h of the depth, w, h of the occlusion
 float4 cQ : register(c1);
 float4 cR : register(c2);
 float4 cU : register(c4);
+sampler2D s1 : register(s1);     // the leaves alone
+float4 cL : register(c5);        // are there any?
 float4 main(float2 uv0 : TEXCOORD0) : COLOR {
     float2 uv = (floor(uv0 * cP.zw) * 2.0 + 0.5) * cP.xy;
-    return cQ.z / (cQ.w - DEPTH(tex2Dlod(s0, float4(min(uv * cU.xy, cU.zw), 0, 0)).r) * cR.x);
+    float z = cQ.z / (cQ.w - DEPTH(tex2Dlod(s0, float4(min(uv * cU.xy, cU.zw), 0, 0)).r) * cR.x);
+    if (cL.x > 0 && abs(tex2Dlod(s1, float4((floor(uv0 * cP.zw) + 0.5) / cP.zw, 0, 0)).r - z) < z * 0.0002) z = cQ.w;      // a leaf: as if nothing were there
+    return z;
 }
 )";
 static const char* kAoHead = R"(
@@ -71,36 +78,19 @@ float3 Far(float2 px, float2 o, float lod) {          // the place o half-size p
     float2 q = px + o; float z = tex2Dlod(s1, float4((q + 0.5) / cP.zw, 0, lod)).r;
     return float3(((q * 2.0 + 0.5) * cP.xy * float2(2, -2) + float2(-1, 1)) * cQ.xy * z, z);
 }
-#ifdef SUN
-sampler2D s2 : register(s2);     // the scene; its fourth channel is 0 where people and animals are
-float4 cN : register(c7);        // are they marked?
-float4 cL : register(c5);        // towards the sun, as the camera sees it; the sun's light against the light from everywhere
-float4 cM : register(c6);        // how far a shadow reaches: near by, more for each unit away; steps in the noise; 1 / strength
-// What stands between a point and the sun near by: a few steps from the point towards the sun, each compared with the distance
-// the picture has there. A shadow leaves the light from everywhere, so it is as dark as the weather makes it.
-// People and animals throw them, but get none: the way a surface faces is only known triangle by triangle here, and on a neck or an arm
-// that made dark corners which jumped with every step. The game's own shading and shadows do them.
-float Sunlit(float2 px, float3 c, float3 n) {
-    if (cN.x > 0 && tex2Dlod(s2, float4((px * 2.0 + 0.5) * cP.xy, 0, 0)).a < 0.5) return 1;
-    float nl = dot(n, cL.xyz); if (nl < 0.03 || cL.w <= 0) return 1;            // turned away: it has no sunlight to lose
-    float len = cM.x + c.z * cM.y, k = frac(52.9829189 * frac(dot(px + 11.0 + cR.z * 2.083, float2(0.06711056, 0.00583715)))), hit = 0;
-    float3 o = c + n * (0.25 + c.z * 0.0016), dir = cL.xyz * len;
-    [loop] for (int i = 0; i < SUN; ++i) {
-        float t = (i + k) / SUN; t = t * (0.35 + 0.65 * t) + 0.004;
-        float3 q = o + dir * t; if (q.z < 4.0) break;
-        float2 e = q.xy / (q.z * cQ.xy); if (abs(e.x) > 1 || abs(e.y) > 1) break;
-        float z = tex2Dlod(s1, float4((floor((e * float2(0.5, -0.5) + 0.5) * cP.zw) + 0.5) / cP.zw, 0, 0)).r, d = q.z - z;
-        if (d > 0.12 + q.z * 0.0022 && d < len * 0.35 + 6.0) { hit = saturate(2.2 - 2.2 * t); break; }
-    }
-    float k0 = cL.w * nl * saturate(nl * 8.0 - 0.24); return pow((1.0 + k0 * (1.0 - hit)) / (1.0 + k0), cM.w);
-}
-#endif
 float Acos(float x) { float a = abs(x); float r = (-0.156583 * a + 1.570796) * sqrt(1.0 - a); return x >= 0 ? r : 3.14159265 - r; }
+#ifdef QUARTER
+float4 cO : register(c5);        // w, h of this picture; which of the four points it stands for
+#endif
 float4 main(float2 uv0 : TEXCOORD0) : COLOR {
+#ifdef QUARTER
+    float2 px = min(floor(uv0 * cO.xy) * 2.0 + cO.zw, cP.zw - 1.0);
+#else
     float2 px = floor(uv0 * cP.zw);
+#endif
     float2 uv = (px * 2.0 + 0.5) * cP.xy;
     float3 c = Pos(uv);
-    if (c.z > cQ.w * 0.98) return float4(1, c.z, 0, 0);
+    if (c.z > cQ.w * 0.98 || tex2Dlod(s1, float4((px + 0.5) / cP.zw, 0, 0)).r > cQ.w * 0.99) return float4(1, c.z, 0, 0);      // the sky; a leaf
     float3 l = c - Pos(uv - float2(cP.x, 0)), r = Pos(uv + float2(cP.x, 0)) - c;
     float3 t = c - Pos(uv - float2(0, cP.y)), b = Pos(uv + float2(0, cP.y)) - c;
     float3 dx = abs(l.z) < abs(r.z) ? l : r, dy = abs(t.z) < abs(b.z) ? t : b;
@@ -109,19 +99,11 @@ float4 main(float2 uv0 : TEXCOORD0) : COLOR {
     if (l.z * r.z < 0 && min(abs(l.z), abs(r.z)) > c.z * cS.z) dx = float3(1, 0, 0);
     if (t.z * b.z < 0 && min(abs(t.z), abs(b.z)) > c.z * cS.z) dy = float3(0, -1, 0);
     float3 n = normalize(cross(dy, dx)); n = dot(n, c) > 0 ? -n : n;
-#ifdef SUN
-    float sun = Sunlit(px, c, n);
-#else
-    float sun = 1;
-#endif
-#if DIRS == 0
-    return float4(sun, c.z, 0, 0);
-#else
     c *= 0.9985;
     float3 v = -normalize(c);
     float rad = min(cR.y * cR.w / c.z, cS.x);
     float worldRad = rad * c.z / cR.w;
-    if (rad < 2.0) return float4(sun, c.z, 0, 0);
+    if (rad < 2.0) return float4(1, c.z, 0, 0);
     float n1 = frac(52.9829189 * frac(dot(px + cR.z * 5.588238, float2(0.06711056, 0.00583715))));
     float n2 = frac(52.9829189 * frac(dot(px + 37.0 + cR.z * 3.7, float2(0.00583715, 0.06711056))));
     float vis = 0;
@@ -146,8 +128,7 @@ float4 main(float2 uv0 : TEXCOORD0) : COLOR {
         vis += pl * ((cn + 2.0 * a0 * sn - cos(2.0 * a0 - na)) + (cn + 2.0 * a1 * sn - cos(2.0 * a1 - na))) * 0.25;
     }
     vis = saturate(vis / DIRS);
-    return float4(lerp(1.0, vis, saturate(rad * 0.25 - 0.5)) * sun, c.z, 0, 0);
-#endif
+    return float4(lerp(1.0, vis, saturate(rad * 0.25 - 0.5)), c.z, 0, 0);
 }
 )";
 float g_aoTune[4] = {1.f, 0.004f, 1.f, 3.f}, g_aoTune2 = 0.004f;      // (debug "aotune": leak, difference in distance that counts, noise turning)
@@ -173,29 +154,77 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     return float4((c.r + dot(aoA, wA) + dot(aoB, wB)) / (1.0 + dot(wA, 1) + dot(wB, 1)), c.g, 0, 0);
 }
 )";
+// The plants' part of the occlusion. Grass, bushes and leaves are cut out of pictures: reckoned from single blades the occlusion is right for a whole bush, but
+// between the blades it is a crowd of dark dots which change with every step and every breath of wind. So it is made twice, of the solid world alone and of
+// everything. How much darker the second one is, is the plants' part. It is smoothed over a bush, whatever stands where in it, so blades and ground get the
+// same soft shade. (Both sums are smoothed before one is divided by the other: where no plant is near they are the same, to the last bit.)
+// Only the foot of a plant gets it, and the ground around it. How high a blade's point is over the ground is told by what the solid world has behind it: on
+// even ground that is as much lower as the point is high. What has nothing solid near behind it is a tip.
+static const char* kPlants = R"(
+sampler2D s0 : register(s0);     // occlusion of everything, distance (a quarter of the size: one of four points, another one in each frame)
+sampler2D s1 : register(s1);     // of the solid world alone, distance (half size)
+float4 cP : register(c0);        // 1/w, 1/h of those; how far apart things may be: near by, more for each unit away
+float4 cR : register(c1);        // w, h of this picture; how high the foot is
+float4 cV : register(c2);        // up, as the camera sees it
+float4 cW : register(c3);        // half width and height of the view at distance 1; which of the four points
+float4 main(float2 uv : TEXCOORD0) : COLOR {
+    float up = dot(cV.xyz, float3((uv * float2(2, -2) + float2(-1, 1)) * cW.xy, 1));      // how much higher the way through this point gets with each unit
+    float2 t = tex2Dlod(s0, float4(uv, 0, 0)).rg, u = tex2Dlod(s1, float4((min(floor(uv * cR.xy) * 2.0 + cW.zw, 1.0 / cP.xy - 1.0) + 0.5) * cP.xy, 0, 0)).rg;
+    float behind = u.g - t.g, plant = saturate(behind / t.g * 125.0 - 0.5);
+    float foot = saturate(1.0 + min(behind * up, 0) / cR.z) * saturate(1.5 - behind / (40.0 + t.g * 0.15));
+    return float4(lerp(t.r, 1.0, plant * (1.0 - foot)), lerp(u.r, 1.0, plant), t.g, 0);
+}
+)";
+static const char* kPlantsBlur = R"(
+sampler2D s0 : register(s0);     // the two sums, distance (a quarter of the size)
+float4 cP : register(c0);        // a step; how far apart things may be
+float4 cR : register(c1);        // points of the picture a step is at distance 1, fewest, most
+float4 main(float2 uv : TEXCOORD0) : COLOR {
+    float3 c = tex2Dlod(s0, float4(uv, 0, 0)).rgb; float2 st = cP.xy * clamp(cR.x / c.b, cR.y, cR.z); float k = 1.0 / (cP.z + c.b * cP.w);
+    float2 sum = c.rg; float ws = 1;
+    [unroll] for (int i = 1; i <= 6; ++i) {
+        float3 a = tex2Dlod(s0, float4(uv + st * i, 0, 0)).rgb, b = tex2Dlod(s0, float4(uv - st * i, 0, 0)).rgb; float g = exp(-i * i * 0.075);
+        float2 w = saturate(1.5 - abs(float2(a.b, b.b) - c.b) * k) * g; sum += a.rg * w.x + b.rg * w.y; ws += w.x + w.y;
+    }
+    return float4(sum / ws, c.b, 0);
+}
+)";
 static const char* kApply = R"(
 sampler2D s0 : register(s0);     // the scene's depth
 sampler2D s1 : register(s1);     // occlusion, distance (half size)
+sampler2D s2 : register(s2);     // the plants' part (a quarter of the size)
 float4 cP : register(c0);        // w, h, 1/w, 1/h of the occlusion picture
-float4 cQ : register(c1);        // -, -, near * far, far
+float4 cQ : register(c1);        // are there plants it knows nothing of, have they a part of their own, near * far, far
 float4 cR : register(c2);        // far - near, strength, show it alone
 float4 cF : register(c3);        // the world's fog: near, range, power
 float4 cU : register(c4);
+float4 cW : register(c5);        // w, h, 1/w, 1/h of the plants' part
+float4 cV : register(c6);        // how far apart things may be: near by, more for each unit away
+float Plants(float2 uv, float z) {
+    float2 p = uv * cW.xy - 0.5, b = floor(p), f = p - b, sum = 0; float k = 1.0 / (cV.x + z * cV.y);
+    static const float2 kO[4] = {float2(0.5, 0.5), float2(1.5, 0.5), float2(0.5, 1.5), float2(1.5, 1.5)};
+    [unroll] for (int i = 0; i < 4; ++i) {
+        float3 t = tex2Dlod(s2, float4((b + kO[i]) * cW.zw, 0, 0)).rgb; float2 w = lerp(1 - f, f, kO[i] - 0.5);
+        sum += t.rg * ((w.x * w.y + 0.01) * saturate(1.5 - abs(t.b - z) * k));
+    }
+    return saturate((sum.x + 0.0005) / (sum.y + 0.0005));
+}
 float4 main(float2 uv : TEXCOORD0) : COLOR {
     float z = cQ.z / (cQ.w - DEPTH(tex2Dlod(s0, float4(uv * cU.xy, 0, 0)).r) * cR.x);
     if (z > cQ.w * 0.98) return 1;
     float2 p = uv * cP.xy - 0.25, b = floor(p - 0.5) + 0.5, f = saturate(p - b);
-    float sum = 0, ws = 1e-4;
+    float sum = 0, ws = 1e-4, m = 1e9;
     static const float2 kO[4] = {float2(0, 0), float2(1, 0), float2(0, 1), float2(1, 1)};
     [unroll] for (int i = 0; i < 4; ++i) {
         float2 o = kO[i];
-        float2 t = tex2Dlod(s1, float4((b + o) * cP.zw, 0, 0)).rg;
+        float2 t = tex2Dlod(s1, float4((b + o) * cP.zw, 0, 0)).rg; m = min(m, t.g - z);
         float2 w2 = lerp(1 - f, f, o);
         float w = (w2.x * w2.y + 0.02) / (cF.w + abs(t.g - z) / z);
         sum += t.r * w; ws += w;
     }
-    float ao = saturate(sum / ws);
-    clip(0.996 - ao);
+    float ao = lerp(saturate(sum / ws), 1.0, cQ.x * saturate(m / z * 125.0 - 0.5));      // nearer than all it was made of: a plant
+    [branch] if (cQ.y > 0) ao *= Plants(uv, z);
+    clip(0.996 + cR.z - ao);
     ao = pow(ao, cR.y);
     float fog = cF.y > 1 ? pow(saturate(1.0 - (cF.x - z) / cF.y), max(cF.z, 0.01)) : 0;
     ao = lerp(ao, 1.0, saturate(fog));
@@ -243,10 +272,10 @@ void SceneDepthMade(IDirect3DTexture9* t, UINT w, UINT h) { s_depth = t; s_tw = 
 IDirect3DTexture9* SceneDepthTexture() { return s_depth; }
 void SceneFog(const float* f) { memcpy(s_fog, f, 16); }
 bool SceneJitterNow(float* jx, float* jy) { *jx = s_jx; *jy = s_jy; return s_jx != 0.f || s_jy != 0.f; }
-static void PeopleLost(); void ScenePlain(IDirect3DSurface9* s);
+void ScenePlain(IDirect3DSurface9* s);
 void SceneLost() {
-    PeopleLost(); ScenePlain(nullptr);
-    IDirect3DTexture9** t[] = {&s_world, &s_all, &s_ao[0], &s_ao[1], &s_aoZ, &s_ray[0], &s_ray[1], &s_msDepth};
+    ScenePlain(nullptr);
+    IDirect3DTexture9** t[] = {&s_world, &s_all, &s_ao[0], &s_ao[1], &s_aoZ, &s_leafZ, &s_aoRaw, &s_aoQ, &s_plants[0], &s_plants[1], &s_ray[0], &s_ray[1], &s_msDepth};
     for (auto p : t) if (*p) { (*p)->Release(); *p = nullptr; }
     if (s_state) { s_state->Release(); s_state = nullptr; }
     g_stage = ST_NONE; s_worldKept = false; g_mainRt = false;
@@ -339,13 +368,13 @@ static bool SceneMsaaDepth(IDirect3DDevice9* d, bool resolve) {
 }
 static bool Temporal() { return (g_cfg.aaMode == 7 || g_cfg.aaMode == 8) && !MsaaNow(); }
 extern int g_dbgPlain;
-static bool AoOn() { return g_cfg.ao || g_cfg.contact; }
-static int AoKind() { return !g_cfg.ao ? 3 : g_cfg.ao <= 1 ? 0 : TaaOn() && !(g_dbgPlain & 2) ? 2 : 1; }
+static bool AoOn() { return g_cfg.ao != 0; }
+static int AoKind() { return g_cfg.ao <= 1 ? 0 : TaaOn() && !(g_dbgPlain & 2) ? 2 : 1; }
 static bool Ready(IDirect3DDevice9* d) {
     if (s_dev != d) {
-        s_dev = d; s_failed = false; s_state = nullptr; s_msDepth = MsaaNow() ? s_msDepth : nullptr; s_world = s_all = s_ao[0] = s_ao[1] = s_aoZ = nullptr; s_vs = nullptr;
+        s_dev = d; s_failed = false; s_state = nullptr; s_msDepth = MsaaNow() ? s_msDepth : nullptr; s_world = s_all = s_ao[0] = s_ao[1] = s_aoZ = s_leafZ = s_aoRaw = s_aoQ = s_plants[0] = s_plants[1] = nullptr; s_vs = nullptr;
         s_ray[0] = s_ray[1] = nullptr; s_psRay[0] = s_psRay[1] = s_psRay[2] = nullptr;
-        memset(s_psAo, 0, sizeof s_psAo); s_psCopy = s_psMerge = s_psAoZ = s_psBlur = s_psApply = nullptr;
+        memset(s_psAo, 0, sizeof s_psAo); s_psCopy = s_psMerge = s_psAoZ = s_psBlur = s_psApply = s_psPlants = s_psPlantsBlur = nullptr; memset(s_psAoQ, 0, sizeof s_psAoQ);
     }
     if (s_failed || !s_depth || (int)s_tw < g_bbW || (int)s_th < g_bbH) return false;
     s_dw = (UINT)g_bbW; s_dh = (UINT)g_bbH;
@@ -355,7 +384,8 @@ static bool Ready(IDirect3DDevice9* d) {
     ok = ok && PS(d, kCopy, &s_psCopy) && PS(d, kMerge, &s_psMerge);
     if (ok && AoOn()) {
         const int hi = AoKind();                                  // TAA averages sixteen turns of the noise, so fewer samples a frame give the same picture
-        ok = PS(d, std::string(g_cfg.contact ? "#define SUN 14\n" : "") + (hi == 3 ? "#define DIRS 0\n#define STEPS 1\n" : hi == 2 ? "#define DIRS 2\n#define STEPS 4\n" : hi ? "#define DIRS 3\n#define STEPS 5\n" : "#define DIRS 2\n#define STEPS 3\n") + kAoHead, &s_psAo[hi][g_cfg.contact != 0]) && PS(d, kAoZ, &s_psAoZ) && PS(d, kBlur, &s_psBlur) && PS(d, kApply, &s_psApply) &&
+        ok = PS(d, std::string(hi == 2 ? "#define DIRS 2\n#define STEPS 4\n" : hi ? "#define DIRS 3\n#define STEPS 5\n" : "#define DIRS 2\n#define STEPS 3\n") + kAoHead, &s_psAo[hi]) && PS(d, kAoZ, &s_psAoZ) && PS(d, kBlur, &s_psBlur) && PS(d, kApply, &s_psApply) && PS(d, "#define QUARTER\n" + std::string(hi == 2 ? "#define DIRS 2\n#define STEPS 4\n" : hi ? "#define DIRS 3\n#define STEPS 5\n" : "#define DIRS 2\n#define STEPS 3\n") + kAoHead, &s_psAoQ[hi]) && PS(d, kPlants, &s_psPlants) && PS(d, kPlantsBlur, &s_psPlantsBlur) &&
+             Tex(d, (s_dw + 1) / 2, (s_dh + 1) / 2, D3DFMT_G16R16F, &s_aoRaw) && Tex(d, (s_dw + 3) / 4, (s_dh + 3) / 4, D3DFMT_G16R16F, &s_aoQ) && Tex(d, (s_dw + 3) / 4, (s_dh + 3) / 4, D3DFMT_A16B16G16R16F, &s_plants[0]) && Tex(d, (s_dw + 3) / 4, (s_dh + 3) / 4, D3DFMT_A16B16G16R16F, &s_plants[1]) &&
              Tex(d, (s_dw + 1) / 2, (s_dh + 1) / 2, D3DFMT_G16R16F, &s_ao[0]) && Tex(d, (s_dw + 1) / 2, (s_dh + 1) / 2, D3DFMT_G16R16F, &s_ao[1]);
         if (ok && !s_aoZ && FAILED(d->CreateTexture((s_dw + 1) / 2, (s_dh + 1) / 2, 4, D3DUSAGE_RENDERTARGET, D3DFMT_R32F, D3DPOOL_DEFAULT, &s_aoZ, nullptr))) { s_aoZ = nullptr; ok = false; }
     }
@@ -377,72 +407,75 @@ static bool Sun(float* dir) {                                      // the direct
     l = sqrtf(l); for (int k = 0; k < 3; ++k) dir[k] /= l;
     return true;
 }
-// For the contact shadows: towards the sun as the camera sees it, and the sun's light against the light from everywhere (the
-// sky's two colours, as the weather and the hour make them). Nothing indoors and at night.
 extern bool g_dbgOldFixes;
-static float s_sunC[2][4]; float g_sunLight[3] = {}; static bool s_sunThen = false;      // contact shadows a frame ago
-static bool SunNow() {
-    float s[3]; uint8_t* sky = *(uint8_t**)0x107a0d8; if (!sky || !(sky = *(uint8_t**)(sky + 0x68)) || *(int*)(sky + 0xf8) != 3 || !Sun(s) || s[2] < 0.03f) return false;
-    const float *a = (const float*)(sky + 0x60), *b = (const float*)(sky + 0x6c); auto lum = [](const float* c) { return 0.3f * c[0] + 0.59f * c[1] + 0.11f * c[2]; };
-    const float k = std::min(6.f, lum(b) / std::max(0.02f, lum(a))) * std::min(1.f, (s[2] - 0.03f) * 9.f); g_sunLight[0] = lum(a); g_sunLight[1] = lum(b); g_sunLight[2] = k; if (!(k > 0.05f)) return false;
-    float c[3]; for (int r = 0; r < 3; ++r) { const int q = r == 2 ? 3 : r; c[r] = g_cam.vp[q * 4] * s[0] + g_cam.vp[q * 4 + 1] * s[1] + g_cam.vp[q * 4 + 2] * s[2]; }
-    c[0] *= (s_frus[1] - s_frus[0]) * 0.5f; c[1] *= (s_frus[2] - s_frus[3]) * 0.5f; const float l = sqrtf(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]); if (!(l > 1e-4f)) return false;
-    const float str = 0.9f * (g_cfg.ao ? g_cfg.aoStrength : 1.f / 0.9f);
-    const float o[2][4] = {{c[0] / l, c[1] / l, c[2] / l, k}, {g_cfg.contact > 1 ? 110.f : 45.f, g_cfg.contact > 1 ? 0.09f : 0.045f, 0, 1.f / std::max(0.05f, str)}};
-    memcpy(s_sunC, o, sizeof o); return true;
-}
-// Where people and animals are in the picture: the game never writes or reads the scene's fourth channel. It is cleared to 1, and shaders.cpp has them write 0 there.
-// (The stencil would do as well, but a Radeon of the 9000 series is slower for the rest of the picture once it was written to: 0.85 ms at 4K.)
-static IDirect3DTexture9* s_people = nullptr; static IDirect3DDevice9* s_peopleDev = nullptr;
-static void PeopleLost() { if (s_people) s_people->Release(); s_people = nullptr; }
-bool ScenePeopleWanted() { return g_cfg.contact && s_sunThen && !g_dbgOldFixes; }
-static IDirect3DTexture9* People(IDirect3DDevice9* d, Pass2D& p) {      // released by who asks
-    if (s_peopleDev != d) { s_peopleDev = d; s_people = nullptr; }
-    if (!ScenePeopleWanted() || !p.rt) return nullptr;
-    IDirect3DTexture9* t = nullptr; if (SUCCEEDED(p.rt->GetContainer(IID_IDirect3DTexture9, (void**)&t)) && t) return t;
-    D3DSURFACE_DESC sd = {}; p.rt->GetDesc(&sd); IDirect3DSurface9* to = nullptr;      // MSAA: an ordinary picture of it
-    if (sd.Width != s_dw || sd.Height != s_dh || !Tex(d, s_dw, s_dh, sd.Format, &s_people) || FAILED(s_people->GetSurfaceLevel(0, &to))) return nullptr;
-    const bool ok = SUCCEEDED(d->StretchRect(p.rt, nullptr, to, nullptr, D3DTEXF_NONE)); to->Release(); if (!ok) return nullptr;
-    s_people->AddRef(); return s_people;
-}
-static bool s_aoLate = false; static float s_aoC[5][4];
-static void Occlusion(IDirect3DDevice9* d, Pass2D& p, bool late) {
-    const float zn = s_frus[4], zf = s_frus[5], w = (float)s_dw, h = (float)s_dh, hw = (float)((s_dw + 1) / 2), hh = (float)((s_dh + 1) / 2);
-    if (zf <= zn || zn <= 0) return;
-    const float hx = (s_frus[1] - s_frus[0]) * 0.5f, hy = (s_frus[2] - s_frus[3]) * 0.5f;
-    float c[4][4] = {{1 / w, 1 / h, hw, hh}, {hx, hy, zn * zf, zf}, {zf - zn, 85.f, Temporal() && g_aoTune[2] > 0.f ? (float)(s_frame % 16) : 0.f, h * 0.5f / hy}, {h * 0.12f, 1.8f, g_aoTune2, 0}};
+static bool s_aoLate = false; static float s_aoC[7][4];
+// Grass, bushes, yuccas and leaves have a part of their own (kPlants), so the occlusion is made of the solid world alone first. The game draws plants after
+// everything solid: it is made just before the first of them (SceneDraws). Only the leaves of its "SpeedTrees" come first of all: their distances are kept,
+// and where they are still to be seen then, nothing is there for the occlusion.
+static bool s_leafKept = false, s_aoMade = false; static int s_part = 0;      // 0 nothing drawn yet, 1 leaves, 2 the solid world, 3 grass and what comes after it
+static void AoSizes(IDirect3DDevice9* d) {
+    const float zn = s_frus[4], zf = s_frus[5], w = (float)s_dw, h = (float)s_dh, hx = (s_frus[1] - s_frus[0]) * 0.5f, hy = (s_frus[2] - s_frus[3]) * 0.5f;
+    const float c[4][4] = {{1 / w, 1 / h, (float)((s_dw + 1) / 2), (float)((s_dh + 1) / 2)}, {hx, hy, zn * zf, zf}, {zf - zn, 85.f, Temporal() && g_aoTune[2] > 0.f ? (float)(s_frame % 16) : 0.f, h * 0.5f / hy}, {h * 0.12f, 1.8f, g_aoTune2, 0}};
     d->SetPixelShaderConstantF(0, c[0], 4);
-    const bool sun = g_cfg.contact && SunNow(); IDirect3DTexture9* people = sun ? People(d, p) : nullptr; s_sunThen = sun;
-    p.Draw(s_aoZ, s_psAoZ, s_depth, nullptr);
-    d->SetTexture(0, nullptr);
+}
+static void Distances(IDirect3DDevice9* d, Pass2D& p, bool leaves) {      // of what is drawn by now, and three smaller pictures of them
+    AoSizes(d); const float l[4] = {leaves ? 1.f : 0.f, 0, 0, 0}; d->SetPixelShaderConstantF(5, l, 1);
+    p.Draw(s_aoZ, s_psAoZ, s_depth, leaves ? s_leafZ : nullptr);
+    d->SetTexture(0, nullptr); d->SetTexture(1, nullptr);
     IDirect3DSurface9* z[4] = {}; for (int i = 0; i < 4; ++i) s_aoZ->GetSurfaceLevel(i, &z[i]);
     for (int i = 0; i < 3; ++i) if (z[i] && z[i + 1]) d->StretchRect(z[i], nullptr, z[i + 1], nullptr, D3DTEXF_POINT);
     for (auto s : z) if (s) s->Release();
+}
+static void OcclusionRaw(IDirect3DDevice9* d, Pass2D& p, IDirect3DTexture9* to, bool quarter = false) {
     d->SetSamplerState(1, D3DSAMP_MIPFILTER, D3DTEXF_POINT); d->SetSamplerState(1, D3DSAMP_MAXMIPLEVEL, 0);
-    if (g_cfg.contact) {
-        if (!sun) memset(s_sunC, 0, sizeof s_sunC); d->SetPixelShaderConstantF(5, s_sunC[0], 2);
-        for (auto f : {D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER}) d->SetSamplerState(2, f, D3DTEXF_POINT);
-        d->SetSamplerState(2, D3DSAMP_MIPFILTER, D3DTEXF_NONE); d->SetSamplerState(2, D3DSAMP_SRGBTEXTURE, 0); d->SetSamplerState(2, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(2, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-        const float marked[4] = {people ? 1.f : 0.f, 0, 0, 0}; d->SetPixelShaderConstantF(7, marked, 1); d->SetTexture(2, people);
-    }
-    p.Draw(s_ao[0], s_psAo[AoKind()][g_cfg.contact != 0], s_depth, s_aoZ);
-    if (g_cfg.contact) d->SetTexture(2, nullptr);
-    if (people) people->Release();
+    p.Draw(to, (quarter ? s_psAoQ : s_psAo)[AoKind()], s_depth, s_aoZ);
     d->SetSamplerState(1, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+}
+static void OcclusionMake(IDirect3DDevice9* d, Pass2D& p) {
+    const float hw = (float)((s_dw + 1) / 2), hh = (float)((s_dh + 1) / 2); s_aoMade = false;
+    if (s_frus[5] <= s_frus[4] || s_frus[4] <= 0) return;
+    Distances(d, p, s_leafKept); OcclusionRaw(d, p, s_aoRaw);
     GpuProfLabel(d, "ambient occlusion: smoothing");
     float b[4] = {1 / hw, 0, g_aoTune[0], g_aoTune[3]}; d->SetPixelShaderConstantF(0, b, 1);
-    p.Draw(s_ao[1], s_psBlur, s_ao[0], nullptr);
+    p.Draw(s_ao[1], s_psBlur, s_aoRaw, nullptr);
     b[0] = 0; b[1] = 1 / hh; d->SetPixelShaderConstantF(0, b, 1);
-    p.Draw(s_ao[0], s_psBlur, s_ao[1], nullptr);
-    float a[4][4] = {{hw, hh, 1 / hw, 1 / hh}, {0, 0, zn * zf, zf}, {zf - zn, g_cfg.ao ? 0.9f * g_cfg.aoStrength : 1.f, 0, 0}, {s_fog[0], s_fog[1], s_fog[2], g_aoTune[1]}};
+    p.Draw(s_ao[0], s_psBlur, s_ao[1], nullptr); s_aoMade = true;
+}
+float g_plantTune[4] = {7.f, 40.f, 0.02f, 30.f};                   // (debug "planttune": how far it is smoothed to each side, how far apart things may be: near by, more for each unit away; how high the foot of a plant is)
+static bool s_plantsMade = false;
+static void PlantsMake(IDirect3DDevice9* d, Pass2D& p) {            // everything is drawn: the plants' part (kPlants)
+    const float qw = (float)((s_dw + 3) / 4), qh = (float)((s_dh + 3) / 4), *t = g_plantTune;
+    GpuProfLabel(d, "ambient occlusion: plants");
+    // Of everything it is reckoned for one point in four: it is smoothed over a whole bush anyway. (Half the time.)
+    static const float kO[4][2] = {{0, 0}, {1, 1}, {1, 0}, {0, 1}}; const float* const o = kO[Temporal() ? s_frame % 4 : 0];
+    Distances(d, p, false); { const float q[4] = {qw, qh, o[0], o[1]}; d->SetPixelShaderConstantF(5, q, 1); } OcclusionRaw(d, p, s_aoQ, true);
+    const float hx = (s_frus[1] - s_frus[0]) * 0.5f, hy = (s_frus[2] - s_frus[3]) * 0.5f; float up[3] = {g_cam.vp[2] * hx, g_cam.vp[6] * hy, g_cam.vp[14]}; const float l = std::max(1e-6f, sqrtf(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]));
+    const float a[4][4] = {{1.f / ((s_dw + 1) / 2), 1.f / ((s_dh + 1) / 2), t[1], t[2]}, {qw, qh, std::max(1.f, t[3]), 0}, {up[0] / l, up[1] / l, up[2] / l, 0}, {hx, hy, o[0], o[1]}}; d->SetPixelShaderConstantF(0, a[0], 4);
+    p.Draw(s_plants[0], s_psPlants, s_aoQ, s_aoRaw);
+    for (float step : {0.28f, 1.f}) {                              // first in small steps: the large ones alone left a pattern
+        float b[2][4] = {{1 / qw, 0, t[1], t[2]}, {step * t[0] * qh * 0.5f / hy / 6.f, 0.5f, step * 10.f, 0}}; d->SetPixelShaderConstantF(0, b[0], 2);
+        p.Draw(s_plants[1], s_psPlantsBlur, s_plants[0], nullptr);
+        b[0][0] = 0; b[0][1] = 1 / qh; d->SetPixelShaderConstantF(0, b[0], 2);
+        p.Draw(s_plants[0], s_psPlantsBlur, s_plants[1], nullptr);
+    }
+    s_plantsMade = true;
+}
+static const D3DSAMPLERSTATETYPE kAoSs[] = {D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV, D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER, D3DSAMP_MIPFILTER, D3DSAMP_SRGBTEXTURE};
+static const DWORD kAoTo[6] = {D3DTADDRESS_CLAMP, D3DTADDRESS_CLAMP, D3DTEXF_POINT, D3DTEXF_POINT, D3DTEXF_NONE, 0};
+static void OcclusionPut(IDirect3DDevice9* d, Pass2D& p, bool late) {
+    const float zn = s_frus[4], zf = s_frus[5], hw = (float)((s_dw + 1) / 2), hh = (float)((s_dh + 1) / 2);
+    const float qw = (float)((s_dw + 3) / 4), qh = (float)((s_dh + 3) / 4);
+    float a[4][4] = {{hw, hh, 1 / hw, 1 / hh}, {s_part == 3 ? 1.f : 0.f, s_plantsMade ? 1.f : 0.f, zn * zf, zf}, {zf - zn, 0.9f * g_cfg.aoStrength, g_aoShow ? 1.f : 0.f, 0}, {s_fog[0], s_fog[1], s_fog[2], g_aoTune[1]}};
+    const float w[2][4] = {{qw, qh, 1 / qw, 1 / qh}, {g_plantTune[1], g_plantTune[2], 0, 0}};
     // The game's last shader reads the scene anyway: with DXVK the mod's version of it puts the occlusion on (shaders.cpp),
     // which saves a pass over the whole picture.
-    if (late) { memcpy(s_aoC, a, sizeof a); const float u[4] = {(float)s_dw / s_tw, (float)s_dh / s_th, TaaOn() ? 1.f : 0.f, 0}; memcpy(s_aoC[4], u, sizeof u); s_aoLate = true; return; }
+    if (late) { memcpy(s_aoC, a, sizeof a); const float u[4] = {(float)s_dw / s_tw, (float)s_dh / s_th, TaaOn() ? 1.f : 0.f, 0}; memcpy(s_aoC[4], u, sizeof u); memcpy(s_aoC[5], w, sizeof w); s_aoLate = true; return; }
     GpuProfLabel(d, "ambient occlusion: applying");
-    d->SetPixelShaderConstantF(0, a[0], 4);
+    d->SetPixelShaderConstantF(0, a[0], 4); d->SetPixelShaderConstantF(5, w[0], 2);
+    for (int k = 0; k < 6; ++k) d->SetSamplerState(2, kAoSs[k], kAoTo[k]); d->SetTexture(2, s_plants[0]);
     if (!g_aoShow) { d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE); d->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD); d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_DESTCOLOR); d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ZERO); }
     d->SetRenderState(D3DRS_COLORWRITEENABLE, 7);
-    p.Draw(p.rt, s_psApply, s_depth, s_ao[0]);
+    p.Draw(p.rt, s_psApply, s_depth, s_ao[0]); d->SetTexture(2, nullptr);
 }
 int g_sunLog = 0;
 static void Rays(IDirect3DDevice9* d, Pass2D& p) {
@@ -476,18 +509,16 @@ static void Rays(IDirect3DDevice9* d, Pass2D& p) {
 }
 bool ShadersLastAo();
 bool SceneAoWaits() { return s_aoLate; }
-static const D3DSAMPLERSTATETYPE kAoSs[] = {D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV, D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER, D3DSAMP_MIPFILTER, D3DSAMP_SRGBTEXTURE};
-static DWORD s_aoSs[2][6]; static IDirect3DBaseTexture9* s_aoTex[2] = {};
-void SceneAoBind(IDirect3DDevice9* d) {                        // for the last shader: samplers 8 and 9, constants 40 to 44
+static DWORD s_aoSs[3][6]; static IDirect3DBaseTexture9* s_aoTex[3] = {};
+void SceneAoBind(IDirect3DDevice9* d) {                        // for the last shader: samplers 8 to 10, constants 40 to 46
     const bool was = g_modDraw; g_modDraw = true; s_aoLate = false;
-    static const DWORD to[6] = {D3DTADDRESS_CLAMP, D3DTADDRESS_CLAMP, D3DTEXF_POINT, D3DTEXF_POINT, D3DTEXF_NONE, 0};
-    for (DWORD i = 0; i < 2; ++i) { d->GetTexture(8 + i, &s_aoTex[i]); for (int k = 0; k < 6; ++k) { d->GetSamplerState(8 + i, kAoSs[k], &s_aoSs[i][k]); d->SetSamplerState(8 + i, kAoSs[k], to[k]); } }
-    d->SetTexture(8, s_depth); d->SetTexture(9, s_ao[0]); d->SetPixelShaderConstantF(40, s_aoC[0], 5);
+    for (DWORD i = 0; i < 3; ++i) { d->GetTexture(8 + i, &s_aoTex[i]); for (int k = 0; k < 6; ++k) { d->GetSamplerState(8 + i, kAoSs[k], &s_aoSs[i][k]); d->SetSamplerState(8 + i, kAoSs[k], kAoTo[k]); } }
+    d->SetTexture(8, s_depth); d->SetTexture(9, s_ao[0]); d->SetTexture(10, s_plants[0]); d->SetPixelShaderConstantF(40, s_aoC[0], 7);
     g_modDraw = was;
 }
 void SceneAoUnbind(IDirect3DDevice9* d) {
     const bool was = g_modDraw; g_modDraw = true;
-    for (DWORD i = 0; i < 2; ++i) { d->SetTexture(8 + i, s_aoTex[i]); if (s_aoTex[i]) s_aoTex[i]->Release(); s_aoTex[i] = nullptr; for (int k = 0; k < 6; ++k) d->SetSamplerState(8 + i, kAoSs[k], s_aoSs[i][k]); }
+    for (DWORD i = 0; i < 3; ++i) { d->SetTexture(8 + i, s_aoTex[i]); if (s_aoTex[i]) s_aoTex[i]->Release(); s_aoTex[i] = nullptr; for (int k = 0; k < 6; ++k) d->SetSamplerState(8 + i, kAoSs[k], s_aoSs[i][k]); }
     g_modDraw = was;
 }
 // The world is complete: its depth is kept, and the ambient occlusion goes on.
@@ -495,9 +526,41 @@ void SceneAoUnbind(IDirect3DDevice9* d) {
 // hands come after it), but in third person it went onto the picture nobody looked at any more.
 static IDirect3DSurface9* s_plain = nullptr;
 void ScenePlain(IDirect3DSurface9* s) { if (s) s->AddRef(); if (s_plain) s_plain->Release(); s_plain = s; }
+int g_aoOld = 0, g_lateSolid = 0;                                // debug: 1 plants take part blade by blade as up to 1.03, 2 not at all; solid things drawn after the occlusion was made
+std::string AuditName(void* t);
+static void LateNote(IDirect3DDevice9* d, int kind, bool first) {      // debug: which draw set it off, and what solid came after it
+    static std::string by; static int said = 0; static uint32_t frame = 0; IDirect3DBaseTexture9* t = nullptr; d->GetTexture(0, &t); const std::string n = t ? AuditName(t) : "-"; if (t) t->Release();
+    if (first) { by = n + " kind " + std::to_string(kind); return; } if (frame == s_frame || said >= 40) return; frame = s_frame; ++said; Log("Occlusion made before %s; then solid: %s kind %d (%d)", by.c_str(), n.c_str(), kind, g_lateSolid);
+}
+// debug: in which order a frame's world comes: L leaves, S solid, P people and animals, G grass, h their hair, p plants, b anything else that is blended
+int g_orderSay = 0; static std::string s_order, s_orderHow, s_orderEv; static std::set<std::string> s_orders;
+static void OrderNote(IDirect3DDevice9* d, int kind, bool person) {
+    DWORD ab = 0, zw = 0, sb = 0, db = 0; d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab); d->GetRenderState(D3DRS_ZWRITEENABLE, &zw); d->GetRenderState(D3DRS_SRCBLEND, &sb); d->GetRenderState(D3DRS_DESTBLEND, &db); if (!zw) return;
+    IDirect3DBaseTexture9* t = nullptr; d->GetTexture(0, &t); std::string n = t ? AuditName(t) : "-"; if (t) t->Release(); for (auto& c : n) c = (char)tolower(c);
+    char k = kind == MK_LEAF ? 'L' : kind >= MK_GRASS ? 'G' : !ab ? (person ? 'P' : 'S') : sb != D3DBLEND_SRCALPHA || db != D3DBLEND_INVSRCALPHA ? 'x' : person ? 'h' : n.find("landscape") != std::string::npos ? 'p' : 'b';
+    if (!s_order.empty() && s_order.back() == k) return; s_order += k; s_orderEv += k; const size_t q = n.find_last_of("\\"); s_orderHow += std::string(1, k) + ":" + (q == std::string::npos ? n : n.substr(q + 1)) + " ";
+}
+static void OrderEv(const char* f, float a = 0, float b = 0, float c = 0) { if (!g_orderSay || s_orderEv.size() > 1500) return; char t[90]; snprintf(t, 90, f, a, b, c); s_orderEv += t; }
+void OrderEnd() {
+    static int said = 0; int n = 0; for (size_t q = s_orderEv.find("[clear 7"); q != std::string::npos; q = s_orderEv.find("[clear 7", q + 1)) { const size_t e = s_orderEv.find("main 1", q); if (e != std::string::npos && e < q + 30) ++n; }
+    if (n > 1 && said++ < 60) Log("Again: %s", s_orderEv.c_str()); s_orderEv.clear(); if (!s_order.empty() && s_orders.size() < 300 && s_orders.insert(s_order).second) Log("Order %s | %.900s", s_order.c_str(), s_orderHow.c_str()); s_order.clear(); s_orderHow.clear(); }
+void SceneDraws(IDirect3DDevice9* d, int kind, bool person) {                 // before each draw of the world's
+    if (g_orderSay) OrderNote(d, kind, person);
+    if (!AoOn() || g_aoOld == 1) return;
+    if (s_part == 3) { if (g_orderSay) { DWORD ab = 0, zw = 0; d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab); d->GetRenderState(D3DRS_ZWRITEENABLE, &zw); if (!ab && zw && kind < MK_LEAF) { ++g_lateSolid; LateNote(d, kind, false); } } return; }
+    if (kind == MK_LEAF) { if (!s_part) s_part = 1; return; }
+    if (s_part == 1 && AoOn() && (!MsaaNow() || SceneMsaaDepth(d, false)) && Ready(d) && (!MsaaNow() || SceneMsaaDepth(d, true)) && Tex(d, (s_dw + 1) / 2, (s_dh + 1) / 2, D3DFMT_R32F, &s_leafZ)) {
+        Pass2D p(d); AoSizes(d); const float none[4] = {}; d->SetPixelShaderConstantF(5, none, 1); p.Draw(s_leafZ, s_psAoZ, s_depth, nullptr); s_leafKept = true;
+    }
+    s_part = 2;
+    if (kind < MK_GRASS) return;                                              // (what is blended here is glass and hair, no plant)
+    s_part = 3; if (g_orderSay) LateNote(d, kind, true);
+    if (!AoOn() || (MsaaNow() && !SceneMsaaDepth(d, false)) || !Ready(d) || (MsaaNow() && !SceneMsaaDepth(d, true))) return;
+    GpuProfLabel(d, "ambient occlusion"); { Pass2D p(d); OcclusionMake(d, p); } GpuProfLabel(d, "the game's plants and what is blended");
+}
 static void WorldDone(IDirect3DDevice9* d, bool stays, bool bloom = false) {         // stays: the world's depth is still there when the last shader runs
     if (s_worldDone) return;
-    s_worldDone = true;
+    OrderEv(" [world done, stage %.0f] ", (float)g_stage); s_worldDone = true;
     if (MsaaNow() && ((!AoOn() && !g_cfg.sunbeams) || !SceneMsaaDepth(d, false) || !Ready(d) || !SceneMsaaDepth(d, true))) return;
     if (!Ready(d) || (!Temporal() && !AoOn() && !g_cfg.sunbeams)) return;
     GpuProfLabel(d, "depth copy");
@@ -506,7 +569,7 @@ static void WorldDone(IDirect3DDevice9* d, bool stays, bool bloom = false) {    
     if (Temporal() && !TaaOn()) { p.Draw(s_world, s_psCopy, s_depth, nullptr); s_worldKept = true; }
     if (g_cfg.sunbeams && g_mainRt) Rays(d, p);
     GpuProfLabel(d, "ambient occlusion");
-    if ((g_cfg.ao || (g_cfg.contact && SunNow())) && g_mainRt) Occlusion(d, p, stays && g_usingDxvk && TaaOn() && !g_aoShow && ShadersLastAo());                 // (with no hands drawn, the scene picture is done with by now)
+    if (AoOn() && g_mainRt) { if (!s_aoMade) OcclusionMake(d, p); s_plantsMade = false; if (s_aoMade && (s_part == 3 || s_leafKept) && !g_aoOld) PlantsMake(d, p); if (s_aoMade) OcclusionPut(d, p, stays && g_usingDxvk && TaaOn() && !g_aoShow && ShadersLastAo()); }                 // (with no hands drawn, the scene picture is done with by now)
     p.rt = real;
 }
 static void SceneMotionNow(IDirect3DDevice9* d) {
@@ -515,7 +578,14 @@ static void SceneMotionNow(IDirect3DDevice9* d) {
     { Pass2D p(d); MotionFlush(d, s_depth, s_tw, s_th); }
     GpuProfLabel(d, "the game's hands and effects");
 }
+int g_worldAgain = 0;                                            // debug: how often the game drew the world anew before it showed a picture
 bool SceneClear(IDirect3DDevice9* d, DWORD flags) {
+    if (g_orderSay) OrderEv(" [clear %.0f stage %.0f main %.0f] ", (float)flags, (float)g_stage, (float)g_mainRt);
+    // While it saves or loads, the game draws the world two or three times before it shows a picture. The last one is what is seen, and it had no ambient
+    // occlusion and no sunbeams, since those had gone onto the first: a flash. Now each is a picture of its own.
+    if ((g_stage == ST_WORLD || g_stage == ST_HANDS) && g_mainRt && (flags & D3DCLEAR_TARGET) && (flags & D3DCLEAR_ZBUFFER) && g_cam.ok && !g_dbgOldFixes) {
+        ScenePlain(nullptr); g_stage = ST_NONE; g_cam.ok = g_handsNear = s_aoLate = s_worldKept = s_worldDone = s_leafKept = s_aoMade = false; s_part = 0; ++g_worldAgain;
+    }
     if (g_stage != ST_WORLD || !g_mainRt || (flags & D3DCLEAR_TARGET) || !(flags & D3DCLEAR_ZBUFFER)) return false;
     g_handsNear = TaaOn() && flags == D3DCLEAR_ZBUFFER && Ready(d);
     WorldDone(d, g_handsNear);
@@ -531,6 +601,7 @@ void SceneCamera(IDirect3DDevice9* d, uint8_t* r, const float* pos, const float*
     (void)d;
     s_jx = jx; s_jy = jy;
     if (g_stage == ST_NONE) g_stage = ST_WORLD;
+    if (g_orderSay) OrderEv(g_cam.ok ? " [camera again %.0f %.0f %.0f] " : " [camera %.0f %.0f %.0f] ", pos[0], pos[1], pos[2]);
     if (g_stage != ST_WORLD || g_cam.ok) return;
     const float* m = (const float*)(r + 0xa00); const float *v = (const float*)(r + 0x980), *p = (const float*)(r + 0x9c0);
     for (int a = 0; a < 4; ++a) for (int b = 0; b < 4; ++b) { g_cam.vp[a * 4 + b] = m[b * 4 + a]; g_cam.view[a * 4 + b] = v[b * 4 + a]; g_cam.proj[a * 4 + b] = p[b * 4 + a]; }
@@ -541,6 +612,7 @@ void SceneCamera(IDirect3DDevice9* d, uint8_t* r, const float* pos, const float*
 }
 // The game's effects are on, the HUD comes next: the depth of everything for the anti-aliasing.
 void SceneFinish(IDirect3DDevice9* d) {
+    OrderEv(" [finish, stage %.0f] ", (float)g_stage);
     if (g_stage == ST_NONE || g_stage == ST_DONE) return;
     if (g_stage == ST_WORLD) WorldDone(d, false);                    // no hands were drawn
     SceneMotionNow(d);
@@ -554,4 +626,4 @@ void SceneFinish(IDirect3DDevice9* d) {
     g_stage = ST_DONE;
 }
 volatile int g_worldRun = 0;                                     // frames in a row with the world drawn (debug remote)
-void ScenePresent() { ScenePlain(nullptr); g_worldRun = g_cam.ok && !MenuModeNow() ? g_worldRun + 1 : 0; g_stage = ST_NONE; g_cam.ok = g_handsNear = s_aoLate = false; s_worldKept = s_worldDone = false; s_jx = s_jy = 0; ++s_frame; }
+void ScenePresent() { if (g_orderSay) OrderEnd(); ScenePlain(nullptr); g_worldRun = g_cam.ok && !MenuModeNow() ? g_worldRun + 1 : 0; g_stage = ST_NONE; g_cam.ok = g_handsNear = s_aoLate = false; s_worldKept = s_worldDone = s_leafKept = s_aoMade = false; s_part = 0; s_jx = s_jy = 0; ++s_frame; }

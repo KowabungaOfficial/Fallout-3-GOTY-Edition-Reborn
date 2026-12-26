@@ -120,8 +120,8 @@ typedef HRESULT (WINAPI* SetSamp_t)(IDirect3DDevice9*, DWORD, D3DSAMPLERSTATETYP
 struct Samp { DWORD mn, mp, an, bi; };                          // smaller sizes: filter, blending, anisotropy, bias
 static Samp s_sWant[16], s_sNow[16]; static bool s_sFull = false;
 void SamplersReset();
-static void TurnedReset(); static bool s_marking = false;      // people are being marked
-void SamplersReset() { TurnedReset(); s_marking = false; for (int i = 0; i < 16; ++i) s_sWant[i] = s_sNow[i] = {D3DTEXF_POINT, D3DTEXF_NONE, 1, 0}; s_sFull = false; }
+static void TurnedReset();
+void SamplersReset() { TurnedReset(); for (int i = 0; i < 16; ++i) s_sWant[i] = s_sNow[i] = {D3DTEXF_POINT, D3DTEXF_NONE, 1, 0}; s_sFull = false; }
 static void SampPut(IDirect3DDevice9* d, DWORD i) {
     Samp w = s_sWant[i], &n = s_sNow[i];
     if (s_sFull && w.mp != D3DTEXF_NONE && w.mn >= D3DTEXF_LINEAR && w.mn <= D3DTEXF_ANISOTROPIC) {
@@ -223,13 +223,7 @@ void TurnedCamera(IDirect3DDevice9* d, const float* fr) {
     if (s_tNow) TurnedConst(d);
 }
 static bool s_aTest = false;
-// People and animals are marked in the scene's fourth channel while they are drawn: the contact shadows leave them out (scene.cpp). For that they are
-// "blended" with nothing: the colours as they are, the fourth channel times 0. What the game had set is put back after them, or when it sets one of these.
-static const D3DRENDERSTATETYPE kMark[] = {D3DRS_ALPHABLENDENABLE, D3DRS_SRCBLEND, D3DRS_DESTBLEND, D3DRS_BLENDOP, D3DRS_SEPARATEALPHABLENDENABLE, D3DRS_SRCBLENDALPHA, D3DRS_DESTBLENDALPHA, D3DRS_BLENDOPALPHA, D3DRS_COLORWRITEENABLE};
-static const DWORD kMarkTo[] = {TRUE, D3DBLEND_ONE, D3DBLEND_ZERO, D3DBLENDOP_ADD, TRUE, D3DBLEND_ZERO, D3DBLEND_ZERO, D3DBLENDOP_ADD, 15}; static DWORD s_markWas[9];
-static void MarkEnd(IDirect3DDevice9* d) { if (!s_marking) return; s_marking = false; for (int i = 8; i >= 0; --i) if (s_markWas[i] != kMarkTo[i]) o_SetRS(d, kMark[i], s_markWas[i]); }
 static HRESULT WINAPI Hk_SetRS(IDirect3DDevice9* d, D3DRENDERSTATETYPE t, DWORD v) {
-    if (s_marking && !g_modDraw) for (D3DRENDERSTATETYPE m : kMark) if (t == m) { MarkEnd(d); break; }
     if (!g_modDraw) {
         if (t == D3DRS_ZFUNC) { s_zf = v; if (s_tNow) v = TurnFunc(v); }
         else if (t == D3DRS_DEPTHBIAS) { s_bias = v; if (s_tNow) v = Minus(v); }
@@ -312,7 +306,6 @@ static HRESULT WINAPI Hk_SetView(IDirect3DDevice9* d, const D3DVIEWPORT9* v) {
 static HRESULT WINAPI Hk_Clear(IDirect3DDevice9* d, DWORD n, const D3DRECT* r, DWORD f, D3DCOLOR c, float z, DWORD st) {
     if (s_list == 2 && !g_modDraw) { char b[100]; snprintf(b, sizeof(b), "clear flags %lu color %08lx z %.2f", f, c, z); ListLine(b); }
     if (!g_modDraw && SceneClear(d, f)) { D3DVIEWPORT9 v; if (SUCCEEDED(d->GetViewport(&v))) { v.MinZ = s_tNow ? 0.5f : 0.f; v.MaxZ = s_tNow ? 1.f : 0.5f; o_SetView(d, &v); } return D3D_OK; }
-    if (!g_modDraw && g_mainRt && (f & D3DCLEAR_TARGET)) c |= 0xff000000;      // nobody is there yet
     if (!g_modDraw && (f & D3DCLEAR_ZBUFFER)) { if (g_stage == ST_DONE) { s_tOver = true; TurnedNow(d); } if (s_tNow) z = 1.f - z; }
     return o_Clear(d, n, r, f, c, z, st);
 }
@@ -345,23 +338,37 @@ float4 cE : register(c30);       // the place's colours, its tint
 sampler2D sZ : register(s8);     // the scene's depth
 sampler2D sAo : register(s9);    // occlusion, distance (half size)
 float4 cP : register(c40);       // w, h, 1/w, 1/h of the occlusion picture
-float4 cQ : register(c41);       // -, -, near * far, far
+float4 cQ : register(c41);       // are there plants it knows nothing of, have they a part of their own, near * far, far
 float4 cR : register(c42);       // far - near, strength
 float4 cG : register(c43);       // the world's fog: near, range, power
 float4 cU : register(c44);       // the screen's part of the depth picture
+sampler2D sPl : register(s10);   // the plants' part (a quarter of the size)
+float4 cW : register(c45);       // w, h, 1/w, 1/h of it
+float4 cV : register(c46);       // how far apart things may be: near by, more for each unit away
+float Plants(float2 uv, float z) {
+    float2 p = uv * cW.xy - 0.5, b = floor(p), f = p - b, sum = 0; float k = 1.0 / (cV.x + z * cV.y);
+    static const float2 kO[4] = {float2(0.5, 0.5), float2(1.5, 0.5), float2(0.5, 1.5), float2(1.5, 1.5)};
+    [unroll] for (int i = 0; i < 4; ++i) {
+        float3 t = tex2Dlod(sPl, float4((b + kO[i]) * cW.zw, 0, 0)).rgb; float2 w = lerp(1 - f, f, kO[i] - 0.5);
+        sum += t.rg * ((w.x * w.y + 0.01) * saturate(1.5 - abs(t.b - z) * k));
+    }
+    return saturate((sum.x + 0.0005) / (sum.y + 0.0005));
+}
 float Occlusion(float2 uv) {     // the same as kApply in scene.cpp
     float d = DEPTH(tex2Dlod(sZ, float4(uv * cU.xy, 0, 0)).r), z = cQ.z / (cQ.w - d * cR.x);
     [branch] if (z > cQ.w * 0.98 || d < 0.5) return 1;           // the sky; the hands, which are in the near half
     float2 p = uv * cP.xy - 0.25, b = floor(p - 0.5) + 0.5, f = saturate(p - b);
-    float sum = 0, ws = 1e-4;
+    float sum = 0, ws = 1e-4, m = 1e9;
     static const float2 kO[4] = {float2(0, 0), float2(1, 0), float2(0, 1), float2(1, 1)};
     [unroll] for (int i = 0; i < 4; ++i) {
         float2 o = kO[i], t = tex2Dlod(sAo, float4((b + o) * cP.zw, 0, 0)).rg, w2 = lerp(1 - f, f, o);
         float w = (w2.x * w2.y + 0.02) / (cG.w + abs(t.g - z) / z);
-        sum += t.r * w; ws += w;
+        sum += t.r * w; ws += w; m = min(m, t.g - z);
     }
     float fog = cG.y > 1 ? pow(saturate(1.0 - (cG.x - z) / cG.y), max(cG.z, 0.01)) : 0;
-    return lerp(pow(saturate(sum / ws), cR.y), 1.0, saturate(fog));
+    float ao = lerp(saturate(sum / ws), 1.0, cQ.x * saturate(m / z * 125.0 - 0.5));      // nearer than all it was made of: a plant
+    [branch] if (cQ.y > 0) ao *= Plants(uv, z);
+    return lerp(pow(ao, cR.y), 1.0, saturate(fog));
 }
 #endif
 float4 main(float2 uv0 : TEXCOORD0, float2 uv1 : TEXCOORD1) : COLOR {
@@ -450,55 +457,6 @@ float4 main(float2 uv : TEXCOORD0, float4 at : TEXCOORD1, float4 light : TEXCOOR
 #endif
 }
 )";
-// The interface: every sign, letter and picture is a rectangle of a texture made for a screen 960 lines high. On a larger one the
-// graphics card stretches them, and edges come out in soft steps: letters at 3840x2160 are more than twice their size. Here each
-// pixel of the screen looks along the edges of the picture instead (AMD's FidelityFX Super Resolution 1, "EASU", MIT licence:
-// twelve texels, weighted along the edge's direction), so letters and lines are drawn as fine as the screen is. What is not
-// stretched stays as it was.
-static const char* kTilePs = R"(
-sampler2D s0 : register(s0);
-sampler2D s1 : register(s1);
-float4 cColor : register(c0);
-float4 cT : register(c28);       // the picture's width and height, one texel; w < 0: off
-float4 T(float2 p) { return tex2Dlod(s0, float4((p + 0.5) * cT.zw, 0, 0)); }
-float Lu(float4 c) { return (dot(c.rgb, 0.3333) + 1.0) * c.a; }
-void Set(inout float2 dir, inout float len, float w, float a, float b, float c, float d, float e) {
-    float dx = d - b, dy = e - a;
-    float lx = saturate(abs(dx) / max(max(abs(d - c), abs(c - b)), 1e-5)), ly = saturate(abs(dy) / max(max(abs(e - c), abs(c - a)), 1e-5));
-    dir += float2(dx, dy) * w; len += dot(float2(lx, ly), float2(lx, ly)) * w;
-}
-void Tap(inout float4 sum, inout float all, float2 off, float2 dir, float2 len, float lob, float clp, float4 c) {
-    float2 v = float2(dot(off, dir), dot(off, float2(-dir.y, dir.x))) * len; float d2 = min(dot(v, v), clp);
-    float wb = 0.4 * d2 - 1.0, wa = lob * d2 - 1.0; wb *= wb; wa *= wa; wb = 1.5625 * wb - 0.5625; float w = wb * wa; sum += c * w; all += w;
-}
-float4 Picture(float2 uv) {
-    float4 plain = tex2D(s0, uv); float2 at = uv * cT.xy, gx = ddx(at), gy = ddy(at); float step = sqrt(max(dot(gx, gx), dot(gy, gy)));     // texels from one pixel to the next
-    float much = saturate((0.95 - step) * 8.0);
-    [branch] if (much <= 0.0 || cT.x < 1.0) return plain;
-    float2 pp = at - 0.5, fp = floor(pp); pp -= fp;
-    float4 b = T(fp + float2(0, -1)), c = T(fp + float2(1, -1)), e = T(fp + float2(-1, 0)), f = T(fp), g = T(fp + float2(1, 0)), h = T(fp + float2(2, 0)),
-           i = T(fp + float2(-1, 1)), j = T(fp + float2(0, 1)), k = T(fp + float2(1, 1)), l = T(fp + float2(2, 1)), n = T(fp + float2(0, 2)), o = T(fp + float2(1, 2));
-    float bL = Lu(b), cL = Lu(c), eL = Lu(e), fL = Lu(f), gL = Lu(g), hL = Lu(h), iL = Lu(i), jL = Lu(j), kL = Lu(k), lL = Lu(l), nL = Lu(n), oL = Lu(o);
-    float2 dir = 0; float len = 0;
-    Set(dir, len, (1.0 - pp.x) * (1.0 - pp.y), bL, eL, fL, gL, jL); Set(dir, len, pp.x * (1.0 - pp.y), cL, fL, gL, hL, kL);
-    Set(dir, len, (1.0 - pp.x) * pp.y, fL, iL, jL, kL, nL); Set(dir, len, pp.x * pp.y, gL, jL, kL, lL, oL);
-    float r2 = dot(dir, dir); dir = r2 < 3e-5 ? float2(1, 0) : dir / sqrt(max(r2, 3e-5));
-    len = len * 0.5; len *= len;
-    float stretch = 1.0 / max(abs(dir.x), abs(dir.y)); float2 len2 = float2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len); float lob = 0.5 - 0.29 * len, clp = 1.0 / lob;
-    float4 sum = 0; float all = 0;
-#define TAP(X, Y, C) Tap(sum, all, float2(X, Y) - pp, dir, len2, lob, clp, C);
-    TAP(0, -1, b) TAP(1, -1, c) TAP(-1, 1, i) TAP(0, 1, j) TAP(0, 0, f) TAP(-1, 0, e) TAP(1, 1, k) TAP(2, 1, l) TAP(2, 0, h) TAP(1, 0, g) TAP(1, 2, o) TAP(0, 2, n)
-    float4 q = clamp(sum / all, min(min(f, g), min(j, k)), max(max(f, g), max(j, k)));
-    return lerp(plain, q, much);
-}
-#ifdef MASK
-float4 main(float2 uv : TEXCOORD0, float2 uv1 : TEXCOORD1) : COLOR { float4 c = Picture(uv) * cColor; return float4(c.rgb, c.a * tex2D(s1, uv1).x); }
-#elif defined(VERTEX)
-float4 main(float2 uv : TEXCOORD0, float4 v : COLOR0) : COLOR { float4 c = Picture(uv); return float4(c.rgb * cColor.rgb, c.a * v.a); }
-#else
-float4 main(float2 uv : TEXCOORD0) : COLOR { return Picture(uv) * cColor; }
-#endif
-)";
 // The Pip-Boy's and the terminals' screens (ISIFSCANBLEND.pso): the page, its glow, the lines and a band that wanders. The glow
 // was nine copies of the page around each point, some pixels of the page apart; now that the page is finer (fixes.cpp) it takes
 // twenty-five over the same width.
@@ -517,26 +475,26 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
 }
 )";
 bool PixelShaderCode2(const std::string& src, std::vector<uint8_t>& out); bool PixelShaderCode(const std::string& src, std::vector<uint8_t>& out); bool VertexShaderCode(const std::string& src, std::vector<uint8_t>& out);
-static IDirect3DPixelShader9 *s_tile[3] = {}, *s_screen = nullptr; static IDirect3DVertexShader9* s_tileVs = nullptr; static bool s_tileTried = false, s_screenTried = false; int g_tileOff = 0;
+static IDirect3DPixelShader9* s_screen = nullptr; static bool s_screenTried = false; int g_glowOff = 0;
 static IDirect3DPixelShader9* s_shadow[2] = {}; int g_shadowDbg = 0;
 static IDirect3DPixelShader9 *s_final[4] = {}, *s_noHaze = nullptr;
 static IDirect3DDevice9* s_fxDev = nullptr;
 static bool s_fxFailed = false;
 int g_hdrLog = 0;                                               // debug: 1 write down the last shader's numbers
 static float s_fixedLum = 0;
-enum { FX_NONE, FX_FINAL, FX_FINALCIN, FX_REFRACT, FX_SHADOW, FX_SHADOWA, FX_TILE, FX_TILEMASK, FX_TILEVERTEX, FX_SCREEN };
+enum { FX_NONE, FX_FINAL, FX_FINALCIN, FX_REFRACT, FX_SHADOW, FX_SHADOWA, FX_SCREEN };
 static int s_fx = FX_NONE;
 static int FxOf(const std::string& n) {
     if (n.compare(0, 18, "ISHDRBLENDINSHADER") == 0) return n.compare(0, 21, "ISHDRBLENDINSHADERCIN") == 0 ? FX_FINALCIN : FX_FINAL;
     if (n == "SLS2156.pso") return FX_SHADOW;
     if (n == "SLS2157.pso") return FX_SHADOWA;
-    if (n == "TILE1000.pso") return FX_TILE; if (n == "TILE1001.pso") return FX_TILEMASK; if (n == "TILE1002.pso") return FX_TILEVERTEX; if (n == "ISIFSCANBLEND.pso") return FX_SCREEN;
+    if (n == "ISIFSCANBLEND.pso") return FX_SCREEN;
     return n.compare(0, 9, "ISREFRACT") == 0 ? FX_REFRACT : FX_NONE;
 }
 int g_dbgPlain = 0;                                             // debug: 1 the plain shadow filter, 2 the occlusion as without TAA
 static bool FxReady(IDirect3DDevice9* d) {
     static int plain = 0; if (plain != (g_dbgPlain & 1)) { plain = g_dbgPlain & 1; s_noHaze = nullptr; }
-    if (s_fxDev != d) { s_fxDev = d; s_final[0] = s_final[1] = s_final[2] = s_final[3] = s_noHaze = s_shadow[0] = s_shadow[1] = s_tile[0] = s_tile[1] = s_tile[2] = s_screen = nullptr; s_tileVs = nullptr; s_fxFailed = s_tileTried = s_screenTried = false; }
+    if (s_fxDev != d) { s_fxDev = d; s_final[0] = s_final[1] = s_final[2] = s_final[3] = s_noHaze = s_shadow[0] = s_shadow[1] = s_screen = nullptr; s_fxFailed = s_screenTried = false; }
     if (s_fxFailed) return false;
     if (s_noHaze) return true;
     const bool was = g_modDraw; g_modDraw = true; std::vector<uint8_t> c;
@@ -556,18 +514,6 @@ static std::map<std::string, int> s_passes; static volatile bool s_passLog = fal
 std::string PassList(int ms) { s_passes.clear(); s_passLog = true; Sleep(ms); s_passLog = false; Sleep(30); std::string r; for (auto& p : s_passes) r += p.first + " x" + std::to_string(p.second) + "\n"; return r; }
 static IDirect3DDevice9* s_lastSeen = nullptr;                // the device the last shader has run on
 bool ShadersLastAo() { return s_lastSeen && s_lastSeen == s_fxDev && s_final[2] && s_final[3]; }
-static IDirect3DPixelShader9* TileShader(IDirect3DDevice9* d, int kind) {
-    if (!FxReady(d)) return nullptr;
-    if (!s_tileTried) {
-        s_tileTried = true; const bool was = g_modDraw; g_modDraw = true; std::vector<uint8_t> c; const char* const def[3] = {"", "#define MASK\n", "#define VERTEX\n"}; bool ok = true;
-        for (int i = 0; i < 3 && ok; ++i) ok = PixelShaderCode(std::string(def[i]) + kTilePs, c) && SUCCEEDED(d->CreatePixelShader((const DWORD*)c.data(), &s_tile[i]));
-        // Windows' own Direct3D wants a vertex shader of the same version with it: the game's does no more than this
-        if (ok && !g_usingDxvk) ok = VertexShaderCode("float4 M[4] : register(c0); struct O { float4 p : POSITION; float2 a : TEXCOORD0; float2 b : TEXCOORD1; }; O main(float4 p : POSITION, float2 uv : TEXCOORD0) { O o; o.p = float4(dot(M[0], p), dot(M[1], p), dot(M[2], p), dot(M[3], p)); o.a = o.b = uv; return o; }", c) && SUCCEEDED(d->CreateVertexShader((const DWORD*)c.data(), &s_tileVs));
-        g_modDraw = was; if (!ok) { s_tile[0] = s_tile[1] = s_tile[2] = nullptr; Log("Interface: its letters and signs stay as the game stretches them"); }
-    }
-    if (!g_usingDxvk && kind) return nullptr;
-    return s_tile[kind];
-}
 // Holes cut into surfaces: broken concrete, torn metal, fences, litter. Most of these pictures (DXT1) keep black in their holes; where
 // the graphics card blends a point of the surface with one of a hole the edge turns black, and as anything above "nothing" was drawn,
 // it ran along the points of the picture in steps. Drawn with such a picture, the shader gets the black taken out of the blend again
@@ -623,26 +569,142 @@ static IDirect3DPixelShader9* CutShader(IDirect3DDevice9* d) {
     if (it->second) ++g_cutDraws;
     return it->second;
 }
+// Blades of grass with even edges in every single frame. The game draws a point of a blade or it doesn't, which leaves steps; TAA evens them out
+// over some frames, but where a blade has only just come into sight, or moves on, there are none yet. So each blade is drawn twice: what it
+// covers by more than half as before, and then its rims, of which less than half is blade, as strongly as it covers them and without a word
+// about their depth: a blade behind them, drawn later, is not kept out. (Were the solid part mixed with what is there already, too, it would be the dark
+// ground instead of the blade behind: dotted lines.) How far a point is from the cut comes from how fast the picture changes there.
+int g_rimOff = 0, g_rimDraws = 0;                                // debug: 1 as the game cuts it, 2 without the rims, 3 with them although TAA is on
+static std::vector<DWORD> GrassCut(const DWORD* c, bool rim) {
+    std::vector<DWORD> o; const DWORD ver = c[0]; if (ver < 0xffff0201) return o;                // (it takes how things change from point to point)
+    auto type = [](DWORD t) { return ((t >> 28) & 7) | ((t >> 8) & 0x18); }; auto num = [](DWORD t) { return t & 0x7ff; };
+    int temps = -1; uint32_t consts = 0; size_t n = 1, cut = 0, last = 0; float def[32][4] = {}; bool has[32] = {};
+    while (c[n] != 0xffff && n < 8192) {
+        const DWORD op = c[n]; if ((op & 0xffff) == 0xfffe) { n += 1 + ((op >> 16) & 0x7fff); continue; }
+        const int len = (op >> 24) & 15, code = op & 0xffff;
+        if (code == 0x51 && num(c[n + 1]) < 32) { memcpy(def[num(c[n + 1])], &c[n + 2], 16); has[num(c[n + 1])] = true; }
+        for (int i = 1; i <= len; ++i) { if ((code == 0x51 && i > 1) || (code == 0x1f && i == 1)) continue; const DWORD t = c[n + i]; if (!(t & 0x80000000)) continue; if (type(t) == 0) temps = std::max(temps, (int)num(t)); if (type(t) == 2 && num(t) < 32) consts |= 1u << num(t); }
+        // add x, -solid, how solid it must be; cmp y, x, 0, 1
+        if (code == 0x58 && len == 4 && last && (c[last] & 0xffff) == 2 && !cut) {
+            const DWORD x = c[n + 2], z = c[n + 3], u = c[n + 4]; const int sx = (x >> 16) & 3, bit = (c[last + 1] >> 16) & 15; auto val = [&](DWORD t) { return type(t) == 2 && num(t) < 32 && has[num(t)] ? def[num(t)][(t >> 16) & 3] : -9.f; };
+            const bool less = ((c[last + 2] >> 24) & 15) == 1 && type(c[last + 2]) == 0 && ((c[last + 2] >> 16) & 3) == 3 && type(c[last + 3]) == 2 && num(c[last + 3]) == 3;
+            if (type(x) == 0 && num(x) == num(c[last + 1]) && type(c[last + 1]) == 0 && bit == 1 << sx && ((x >> 24) & 15) == 0 && less && val(z) == 0.f && val(u) == 1.f) cut = n;
+        }
+        last = n; n += 1 + len;
+    }
+    int k = 31; while (k >= 0 && consts >> k & 1) --k;
+    if (!cut || k < 0 || temps + 1 > 31) return o;
+    const DWORD T = temps + 1, C = 0xa0000000u | k, x = c[cut + 2] & 0xf0ffffffu, X0 = (x & 0x00030000u) >> 16, xs = (x & 0xff00ffffu) | (X0 * 0x55u) << 16; const auto f = [](float v) { DWORD u; memcpy(&u, &v, 4); return u; };
+    const auto dst = [](DWORD r, DWORD m) { return 0x80000000u | r | m << 16; }; const auto src = [](DWORD r, DWORD sw) { return 0x80000000u | r | sw << 16; }; const auto con = [&](DWORD sw) { return C | sw << 16; };
+    constexpr DWORD X = 0, Y = 0x55, Z = 0xaa, W = 0xff, NEG = 0x01000000, SAT = 0x100000;
+    size_t i = 1; while ((c[i] & 0xffff) == 0xfffe) i += 1 + ((c[i] >> 16) & 0x7fff);
+    o.assign(c, c + i); o.insert(o.end(), {0x05000051, 0xa00f0000u | k, f(.002f), f(.6f), f(.5f), f(0)}); o.insert(o.end(), c + i, c + cut);
+    o.insert(o.end(), {0x0200005b, dst(T, 1), xs, 0x0200005c, dst(T, 2), xs, 0x02000023, dst(T, 3), src(T, 0xe4), 0x03000002, dst(T, 1), src(T, X), src(T, Y),      // how much the solidity changes over a point
+        0x0300000b, dst(T, 1), src(T, X), con(X), 0x0300000a, dst(T, 1), src(T, X), con(Y), 0x02000006, dst(T, 1), src(T, X),
+        0x04000004, dst(T, 1) | SAT, xs | NEG, src(T, X), con(Z), 0x03000002, dst(T, 2), src(T, X), con(Z) | NEG});                                                  // the part of the point that is blade; above a half?
+    if (rim) o.insert(o.end(), {c[cut], c[cut + 1], src(T, Y), con(W), src(T, X)}); else o.insert(o.end(), {0x03000002, dst(T, 4), con(Z), con(Z), c[cut], c[cut + 1], src(T, Y), src(T, Z), con(W)});      // (one instruction may read one constant: 1 is a half twice)
+    o.insert(o.end(), c + cut + 5, c + n + 1);
+    return o;
+}
+// With MSAA the graphics card makes samples of a blade's solidity (the game's "TMS" shaders give it 1.75 times what the picture has, so blades were half as
+// wide again, with soft edges). Now it gets how much of the point the blade covers, reckoned as above.
+static std::vector<DWORD> GrassCover(const DWORD* c) {
+    std::vector<DWORD> o; const DWORD ver = c[0]; if (ver < 0xffff0201) return o;
+    auto type = [](DWORD t) { return ((t >> 28) & 7) | ((t >> 8) & 0x18); }; auto num = [](DWORD t) { return t & 0x7ff; };
+    int temps = -1; uint32_t consts = 0; size_t n = 1, cut = 0; float def[32][4] = {}; bool has[32] = {};
+    while (c[n] != 0xffff && n < 8192) {
+        const DWORD op = c[n]; if ((op & 0xffff) == 0xfffe) { n += 1 + ((op >> 16) & 0x7fff); continue; }
+        const int len = (op >> 24) & 15, code = op & 0xffff;
+        if (code == 0x51 && num(c[n + 1]) < 32) { memcpy(def[num(c[n + 1])], &c[n + 2], 16); has[num(c[n + 1])] = true; }
+        for (int i = 1; i <= len; ++i) { if ((code == 0x51 && i > 1) || (code == 0x1f && i == 1)) continue; const DWORD t = c[n + i]; if (!(t & 0x80000000)) continue; if (type(t) == 0) temps = std::max(temps, (int)num(t)); if (type(t) == 2 && num(t) < 32) consts |= 1u << num(t); }
+        const DWORD x = c[n + 2], k = c[n + 3];                      // mul_sat a.w, picture.w, 1.75
+        if (code == 5 && len == 3 && !cut && ((c[n + 1] >> 16) & 15) == 8 && (c[n + 1] & 0x100000) && type(x) == 0 && ((x >> 16) & 0xff) == 0xff && !((x >> 24) & 15) && type(k) == 2 && num(k) < 32 && has[num(k)] && def[num(k)][(k >> 16) & 3] == 1.75f) cut = n;
+        n += 1 + len;
+    }
+    int k = 31; while (k >= 0 && consts >> k & 1) --k;
+    if (!cut || k < 0 || temps + 1 > 31) return o;
+    const DWORD T = temps + 1, C = 0xa0000000u | k, x = c[cut + 2]; const auto f = [](float v) { DWORD u; memcpy(&u, &v, 4); return u; };
+    const auto dst = [](DWORD r, DWORD m) { return 0x80000000u | r | m << 16; }; const auto src = [](DWORD r, DWORD sw) { return 0x80000000u | r | sw << 16; }; const auto con = [&](DWORD sw) { return C | sw << 16; };
+    constexpr DWORD X = 0, Y = 0x55, Z = 0xaa, W = 0xff, NEG = 0x01000000;
+    size_t i = 1; while ((c[i] & 0xffff) == 0xfffe) i += 1 + ((c[i] >> 16) & 0x7fff);
+    o.assign(c, c + i); o.insert(o.end(), {0x05000051, 0xa00f0000u | k, f(.002f), f(.6f), f(.43f), f(.5f)}); o.insert(o.end(), c + i, c + cut);      // (the models draw from a third or from a half on: in between)
+    o.insert(o.end(), {0x0200005b, dst(T, 1), x, 0x0200005c, dst(T, 2), x, 0x02000023, dst(T, 3), src(T, 0xe4), 0x03000002, dst(T, 1), src(T, X), src(T, Y),
+        0x0300000b, dst(T, 1), src(T, X), con(X), 0x0300000a, dst(T, 1), src(T, X), con(Y), 0x02000006, dst(T, 1), src(T, X), 0x03000002, dst(T, 2), x, con(Z) | NEG,
+        0x04000004, c[cut + 1], src(T, Y), src(T, X), con(W)});
+    o.insert(o.end(), c + cut + 4, c + n + 1);
+    return o;
+}
+// The rims of a tree's or bush's leaves: there the graphics card itself compares the solidity the shader ends with. What it must exceed falls step by step
+// while a tree comes into sight: it is given to the shader with each draw, in a place among the constants (at) that the shader has no use for.
+static std::vector<DWORD> LeafRim(const DWORD* c, int* at) {
+    std::vector<DWORD> o; const DWORD ver = c[0]; if (ver < 0xffff0201) return o;
+    auto type = [](DWORD t) { return ((t >> 28) & 7) | ((t >> 8) & 0x18); }; auto num = [](DWORD t) { return t & 0x7ff; };
+    int temps = -1; uint32_t consts = 0; size_t n = 1, end = 0, last = 0;
+    while (c[n] != 0xffff && n < 8192) {
+        const DWORD op = c[n]; if ((op & 0xffff) == 0xfffe) { n += 1 + ((op >> 16) & 0x7fff); continue; }
+        const int len = (op >> 24) & 15, code = op & 0xffff;
+        for (int i = 1; i <= len; ++i) { if ((code == 0x51 && i > 1) || (code == 0x1f && i == 1)) continue; const DWORD t = c[n + i]; if (!(t & 0x80000000)) continue; if (type(t) == 0) temps = std::max(temps, (int)num(t)); if (type(t) == 2 && num(t) < 32) consts |= 1u << num(t); }
+        if (type(c[n + 1]) == 8 && code != 0x51 && code != 0x1f) { if (end) return o; end = n; }      // the color it ends with, written once
+        last = n; n += 1 + len;
+    }
+    int k = 31; while (k >= 0 && consts >> k & 1) --k;
+    if (!end || end != last || (c[end] & 0xffff) != 1 || num(c[end + 1]) != 0 || type(c[end + 2]) != 0 || ((c[end + 2] >> 16) & 0xff) != 0xe4 || ((c[end + 2] >> 24) & 15) || k < 0 || temps + 1 > 31) return o;
+    const DWORD T = temps + 1, R = num(c[end + 2]), C = 0xa0000000u | k;
+    const auto dst = [](DWORD r, DWORD m) { return 0x80000000u | r | m << 16; }; const auto src = [](DWORD r, DWORD sw) { return 0x80000000u | r | sw << 16; }; const auto con = [&](DWORD sw) { return C | sw << 16; };
+    constexpr DWORD X = 0, Y = 0x55, W = 0xff, ALL = 0xe4, NEG = 0x01000000, SAT = 0x100000;
+    o.assign(c, c + end); *at = k;
+    o.insert(o.end(), {0x0200005b, dst(T, 1), src(R, W), 0x0200005c, dst(T, 2), src(R, W), 0x02000023, dst(T, 3), src(T, ALL), 0x03000002, dst(T, 1), src(T, X), src(T, Y),
+        0x0300000b, dst(T, 1), src(T, X), con(X), 0x02000006, dst(T, 1), src(T, X), 0x03000002, dst(T, 2), src(R, W), con(0xaa) | NEG,
+        0x04000004, dst(T, 1) | SAT, src(T, Y), src(T, X), con(Y), 0x03000002, dst(T, 2), src(T, X), con(Y) | NEG, 0x04000058, dst(R, 8), src(T, Y), con(W), src(T, X)});
+    o.insert(o.end(), c + end, c + n + 1);
+    return o;
+}
+struct GrassPs { IDirect3DPixelShader9 *solid = nullptr, *rim = nullptr; int at = -1; }; static std::unordered_map<uint64_t, GrassPs> s_grass;      // (by shader; for leaves with a one above it)
+static void GrassForget(void* ps) { for (auto g = s_grass.begin(); g != s_grass.end();) if ((uint32_t)g->first == (uint32_t)(uintptr_t)ps) { if (g->second.solid) g->second.solid->Release(); if (g->second.rim) g->second.rim->Release(); g = s_grass.erase(g); } else ++g; }
+static const GrassPs* GrassShaders(IDirect3DDevice9* d) {
+    if (!s_aTest || s_place->kind < MK_LEAF || g_rimOff == 1 || !g_cfg.fixGrass || !g_cfg.fixEdges || !s_ps0 || g_stage != ST_WORLD || !g_mainRt) return nullptr;
+    const bool leaf = s_place->kind == MK_LEAF; DWORD ref = 0; if (leaf && MsaaNow()) return nullptr;
+    if (leaf) { DWORD fn = 0, ab = 0; d->GetRenderState(D3DRS_ALPHAFUNC, &fn); d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab); d->GetRenderState(D3DRS_ALPHAREF, &ref); if (fn != D3DCMP_GREATER || ab || !ref) return nullptr; }
+    const uint64_t key = (uint32_t)(uintptr_t)s_ps0 | (uint64_t)leaf << 32; auto it = s_grass.find(key);
+    if (it == s_grass.end()) {
+        GrassPs g; UINT n = 0; std::vector<uint8_t> c;
+        if (SUCCEEDED(s_ps0->GetFunction(nullptr, &n)) && n) { c.resize(n + 4); if (SUCCEEDED(s_ps0->GetFunction(c.data(), &n))) {
+            const bool was = g_modDraw; g_modDraw = true; std::vector<DWORD> cover; if (MsaaNow()) cover = GrassCover((const DWORD*)c.data());
+            if (!cover.empty()) { const HRESULT hr = d->CreatePixelShader(cover.data(), &g.solid); if (FAILED(hr)) { g.solid = nullptr; Log("%s: refused for MSAA (0x%08lX)", s_curPs->c_str(), hr); } }
+            else for (int r = leaf; r < 2; ++r) { const std::vector<DWORD> t = leaf ? LeafRim((const DWORD*)c.data(), &g.at) : GrassCut((const DWORD*)c.data(), r); IDirect3DPixelShader9** to = r ? &g.rim : &g.solid; HRESULT hr = S_OK; if (t.empty() || FAILED(hr = d->CreatePixelShader(t.data(), to))) { *to = nullptr; Log("%s: %s %s (0x%08lX)", s_curPs->c_str(), r ? "rims" : "blades", t.empty() ? "not understood" : "refused", hr); } }
+            g_modDraw = was; if (cover.empty() && (!g.rim || (!leaf && !g.solid))) { if (g.solid) g.solid->Release(); if (g.rim) g.rim->Release(); g = {}; }
+        } }
+        Log("%s: %s, %lu (version %lx) %s", leaf ? "Leaves" : "Grass", s_curPs->c_str(), ref, c.size() >= 4 ? *(DWORD*)c.data() & 0xffff : 0ul, g.rim ? "with even edges" : g.solid ? "with even edges for MSAA" : "left as it is");
+        it = s_grass.emplace(key, g).first;
+    }
+    return it->second.rim || it->second.solid ? &it->second : nullptr;
+}
+template <class F> static HRESULT GrassDraw(IDirect3DDevice9* d, const GrassPs* g, F draw) {
+    IDirect3DPixelShader9* was = s_ps0; if (g->solid) o_SetPS(d, g->solid); const HRESULT hr = draw();
+    DWORD ref = 0, zw = 0, ab = 0, sb = 0, db = 0; d->GetRenderState(D3DRS_ALPHAREF, &ref); d->GetRenderState(D3DRS_ZWRITEENABLE, &zw); d->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab); d->GetRenderState(D3DRS_SRCBLEND, &sb); d->GetRenderState(D3DRS_DESTBLEND, &db);
+    // (TAA makes the edges up from several frames as it is: with it nothing of the rims was to be seen, still or moving, and they cost a second drawing of all the grass)
+    if ((TaaOn() ? g_rimOff == 3 : !g_rimOff) && g->rim && (!g->solid || (ab && sb == D3DBLEND_SRCALPHA && db == D3DBLEND_INVSRCALPHA))) {
+        float held[4]; if (g->at >= 0) { const float with[4] = {.002f, .5f, ref / 255.f, 0}; d->GetPixelShaderConstantF(g->at, held, 1); d->SetPixelShaderConstantF(g->at, with, 1); }
+        o_SetPS(d, g->rim); if (zw) o_SetRS(d, D3DRS_ZWRITEENABLE, FALSE); if (ref) o_SetRS(d, D3DRS_ALPHAREF, 0);
+        if (!ab) { o_SetRS(d, D3DRS_SRCBLEND, D3DBLEND_SRCALPHA); o_SetRS(d, D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA); o_SetRS(d, D3DRS_ALPHABLENDENABLE, TRUE); }
+        draw(); ++g_rimDraws; if (g->at >= 0) d->SetPixelShaderConstantF(g->at, held, 1);
+        if (!ab) { o_SetRS(d, D3DRS_ALPHABLENDENABLE, FALSE); o_SetRS(d, D3DRS_SRCBLEND, sb); o_SetRS(d, D3DRS_DESTBLEND, db); }
+        if (ref) o_SetRS(d, D3DRS_ALPHAREF, ref); if (zw) o_SetRS(d, D3DRS_ZWRITEENABLE, zw);
+    }
+    o_SetPS(d, was); return hr;
+}
 struct FxSwap {
-    IDirect3DDevice9* d; IDirect3DPixelShader9* old = nullptr; IDirect3DVertexShader9* oldVs = nullptr; bool ao = false;
+    IDirect3DDevice9* d; IDirect3DPixelShader9* old = nullptr; bool ao = false;
     explicit FxSwap(IDirect3DDevice9* dev) : d(dev) {
         if (s_passLog && s_curPs && s_curPs->compare(0, 2, "IS") == 0) ++s_passes[*s_curPs];
         if (s_fx == FX_NONE) { if (s_aTest) if (IDirect3DPixelShader9* c = CutShader(dev)) { old = s_ps0; old->AddRef(); o_SetPS(d, c); } return; }
         IDirect3DPixelShader9* to = nullptr;
         if (s_fx == FX_SCREEN) {
-            if (g_tileOff & 2 || !FxReady(d)) return;
+            if (g_glowOff || !FxReady(d)) return;
             if (!s_screenTried) { s_screenTried = true; const bool was = g_modDraw; g_modDraw = true; std::vector<uint8_t> c; if (!PixelShaderCode2(kScreenPs, c) || FAILED(d->CreatePixelShader((const DWORD*)c.data(), &s_screen))) { s_screen = nullptr; Log("The Pip-Boy's screen: its glow stays as the game draws it"); } g_modDraw = was; }
             IDirect3DBaseTexture9* t = nullptr; d->GetTexture(0, &t); D3DSURFACE_DESC sd = {}; if (t) { if (t->GetType() == D3DRTYPE_TEXTURE) ((IDirect3DTexture9*)t)->GetLevelDesc(0, &sd); t->Release(); }
             if (!s_screen || !sd.Width) return;
             const float x[4] = {sd.Width / 1280.f, 0, 0, 0}; d->SetPixelShaderConstantF(28, x, 1); to = s_screen;
-        } else if (s_fx >= FX_TILE) {
-            if (g_bbH <= 1000 || g_tileOff & 1) return;                       // nothing is stretched
-            if (!g_cfg.hudSmooth && !MenuModeNow()) return;                   // while you play, the HUD is the game's own
-            to = TileShader(d, s_fx - FX_TILE); if (!to) return;
-            IDirect3DBaseTexture9* t = nullptr; d->GetTexture(0, &t); D3DSURFACE_DESC sd = {}; if (t) { if (t->GetType() == D3DRTYPE_TEXTURE) ((IDirect3DTexture9*)t)->GetLevelDesc(0, &sd); t->Release(); }
-            if (!sd.Width) return;
-            const float x[4] = {(float)sd.Width, (float)sd.Height, 1.f / sd.Width, 1.f / sd.Height}; d->SetPixelShaderConstantF(28, x, 1);
-            if (s_tileVs) { d->GetVertexShader(&oldVs); o_SetVS(d, s_tileVs); }
         } else if (s_fx >= FX_SHADOW) {
             if (!g_cfg.shadowSoft || !FxReady(d)) return;
             static uint32_t n = 0; static int last = -1; if (last != (int)g_stage) { last = g_stage; ++n; }
@@ -680,7 +742,7 @@ struct FxSwap {
         }
         d->GetPixelShader(&old); o_SetPS(d, to);
     }
-    ~FxSwap() { if (old) { o_SetPS(d, old); old->Release(); } if (oldVs) { o_SetVS(d, oldVs); oldVs->Release(); } if (ao) SceneAoUnbind(d); }
+    ~FxSwap() { if (old) { o_SetPS(d, old); old->Release(); } if (ao) SceneAoUnbind(d); }
 };
 
 // ------------------------------------------------------------------ hooks
@@ -706,7 +768,7 @@ static HRESULT WINAPI Hk_CreatePS(IDirect3DDevice9* d, const DWORD* fn, IDirect3
         fn = t.data();
     }
     HRESULT hr = o_CreatePS(d, fn, out);
-    if (SUCCEEDED(hr) && out && *out) { s_psFast[Slot(*out)].name = nullptr; if (!g_modDraw) { s_ps[*out] = NameOf(fn); auto c = s_cut.find(*out); if (c != s_cut.end()) { if (c->second) c->second->Release(); s_cut.erase(c); } } }
+    if (SUCCEEDED(hr) && out && *out) { s_psFast[Slot(*out)].name = nullptr; if (!g_modDraw) { s_ps[*out] = NameOf(fn); auto c = s_cut.find(*out); if (c != s_cut.end()) { if (c->second) c->second->Release(); s_cut.erase(c); } GrassForget(*out); } }
     return hr;
 }
 static HRESULT WINAPI Hk_CreateVS(IDirect3DDevice9* d, const DWORD* fn, IDirect3DVertexShader9** out) {
@@ -794,40 +856,45 @@ struct GlowDepth {
     }
     ~GlowDepth() { if (d) o_SetRS(d, D3DRS_ZWRITEENABLE, TRUE); }
 };
-bool ScenePeopleWanted();
-int g_noPeople = 0;                                               // (tests: nobody is marked)
-static void PersonMark(IDirect3DDevice9* d) {                     // from the first of them to the last in a row
-    const bool on = s_place->person && g_mainRt && g_stage == ST_WORLD && !g_noPeople && ScenePeopleWanted(); if (on == s_marking) return;
-    if (!on) { MarkEnd(d); return; }
-    for (int i = 0; i < 9; ++i) { s_markWas[i] = 0; d->GetRenderState(kMark[i], &s_markWas[i]); if (!i && s_markWas[0]) return; }      // (a layer over them: they are marked)
-    s_marking = true; for (int i = 0; i < 9; ++i) if (s_markWas[i] != kMarkTo[i]) o_SetRS(d, kMark[i], kMarkTo[i]);
+// debug: what kinds of grass are drawn (by the points of the model), and all but one of them left out
+static std::map<uint64_t, int> s_grassKinds; static bool s_grassTell = false; UINT g_grassOnly = 0; static float s_grassC3[4]; static DWORD s_grassSamp[4];
+void GrassKinds(FILE* f) { s_grassKinds.clear(); s_grassTell = true; Sleep(500); s_grassTell = false; Sleep(50); for (auto& e : s_grassKinds) fprintf(f, "  %u points %u triangles, picture %u: %d draws\n", (unsigned)(e.first >> 40), (unsigned)(e.first >> 16 & 0xffffff), (unsigned)(e.first & 0xffff), e.second); float mb; memcpy(&mb, &s_grassSamp[3], 4); fprintf(f, "  cut %.3f %.3f %.3f %.3f, beyond the edge %lu %lu (1 repeats, 3 clamps), filter %lu, size chosen %+.2f\n", s_grassC3[0], s_grassC3[1], s_grassC3[2], s_grassC3[3], s_grassSamp[0], s_grassSamp[1], s_grassSamp[2], mb); }
+static bool GrassHide(IDirect3DDevice9* d, UINT nv, UINT n) {
+    if ((!s_grassTell && !g_grassOnly) || !g_mainRt || g_stage != ST_WORLD || !s_curPs || s_curPs->compare(0, 7, "DISTLOD")) return false;
+    if (s_grassTell) { IDirect3DBaseTexture9* t = nullptr; d->GetTexture(0, &t); D3DSURFACE_DESC sd = {}; if (t) { if (t->GetType() == D3DRTYPE_TEXTURE) ((IDirect3DTexture9*)t)->GetLevelDesc(0, &sd); t->Release(); } ++s_grassKinds[(uint64_t)nv << 40 | (uint64_t)n << 16 | (sd.Width & 0xffff)]; d->GetPixelShaderConstantF(3, s_grassC3, 1); DWORD au = 0, av = 0, fl = 0, mb = 0; d->GetSamplerState(0, D3DSAMP_ADDRESSU, &au); d->GetSamplerState(0, D3DSAMP_ADDRESSV, &av); d->GetSamplerState(0, D3DSAMP_MINFILTER, &fl); d->GetSamplerState(0, D3DSAMP_MIPMAPLODBIAS, &mb); s_grassSamp[0] = au; s_grassSamp[1] = av; s_grassSamp[2] = fl; s_grassSamp[3] = mb; }
+    return g_grassOnly && nv % 1000 != g_grassOnly;
 }
 static HRESULT WINAPI Hk_DrawP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT s, UINT n) {
     if (g_modDraw) return o_DrawP(d, t, s, n);
+    if (g_mainRt && g_stage == ST_WORLD) SceneDraws(d, s_place->kind, s_place->person);
     if (s_list == 2) ListDraw(d, n);
     if (g_cfg.dbgRemote) AuditDraw(d, g_mainRt ? (int)g_stage : 0, s_curPs->c_str(), n);
     FxSwap fx(d);
-    PersonMark(d); WaterDraw(d);
-    const HRESULT hr = o_DrawP(d, t, s, n);
+    WaterDraw(d);
+    const GrassPs* const g = GrassShaders(d);
+    const HRESULT hr = g ? GrassDraw(d, g, [&] { return o_DrawP(d, t, s, n); }) : o_DrawP(d, t, s, n);
     AfterDraw(d, {false, t, 0, 0, 0, s, n});
     return hr;
 }
 static HRESULT WINAPI Hk_DrawIP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT bv, UINT mv, UINT nv, UINT s, UINT n) {
     if (g_modDraw) return o_DrawIP(d, t, bv, mv, nv, s, n);
+    if (g_mainRt && g_stage == ST_WORLD) SceneDraws(d, s_place->kind, s_place->person);
     if (*g_dbgSkip && g_mainRt && g_stage <= ST_WORLD && strstr(s_curPs->c_str(), g_dbgSkip)) return D3D_OK;
+    if (g_cfg.dbgRemote && GrassHide(d, nv, n)) return D3D_OK;
     if (g_gpuSplit && g_gpuProf > 0 && g_mainRt && g_stage <= ST_WORLD) GpuProfDraw(d);
     if (s_list == 2) ListDraw(d, n);
     if (g_cfg.dbgRemote) AuditDraw(d, g_mainRt ? (int)g_stage : 0, s_curPs->c_str(), n);
     FxSwap fx(d);
-    PersonMark(d); WaterDraw(d); GlowDepth gd(d);
-    const HRESULT hr = o_DrawIP(d, t, bv, mv, nv, s, n);
+    WaterDraw(d); GlowDepth gd(d);
+    const GrassPs* const g = GrassShaders(d);
+    const HRESULT hr = g ? GrassDraw(d, g, [&] { return o_DrawIP(d, t, bv, mv, nv, s, n); }) : o_DrawIP(d, t, bv, mv, nv, s, n);
     AfterDraw(d, {true, t, bv, mv, nv, s, n});
     return hr;
 }
 static HRESULT WINAPI Hk_DrawPUP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT n, const void* v, UINT st) {
     if (g_modDraw) return o_DrawPUP(d, t, n, v, st);
     if (s_list == 2) ListDraw(d, n);
-    PersonMark(d); FxSwap fx(d);
+    FxSwap fx(d);
     return o_DrawPUP(d, t, n, v, st);
 }
 void ButtonsInstall(IDirect3DDevice9* dev);

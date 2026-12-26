@@ -1,9 +1,12 @@
-// The FPS counter and short notes at the bottom of the screen (Dear ImGui's draw list; the settings are in the game's menu)
+// The FPS counter and the mod's short messages (Dear ImGui's draw list; the settings are in the game's menu)
 #include "common.h"
-#include "imgui.h"
+#include "play.h"
 #include "imgui_impl_dx9.h"
 #include <math.h>
 #include <algorithm>
+#include <sstream>
+#include <string>
+#include <vector>
 
 static bool s_ready = false, s_valid = false;
 static UINT s_w = 0, s_h = 0;
@@ -33,6 +36,19 @@ static void Box(ImVec2 pos, const char* t, float pad, float a) {
     dl->AddRectFilled(ImVec2(pos.x - pad, pos.y - pad * 0.5f), ImVec2(pos.x + sz.x + pad, pos.y + sz.y + pad * 0.5f), IM_COL32(0, 0, 0, (int)(165 * a)), 4);
     dl->AddText(pos, IM_COL32(255, 255, 255, (int)(240 * a)), t);
 }
+// A message: the menus' own letters at the size the menus have them, in the middle above the Settings' pages, where nothing else stands.
+static void Note(IDirect3DDevice9* dev, float a) {
+    const int font = 7; const float w = (float)s_w, u = s_h / 960.f;
+    if (!GameFontReady(dev, font)) { ImVec2 z = ImGui::CalcTextSize(s_note); Box(ImVec2((w - z.x) * 0.5f, 200 * u), s_note, 16 * s_scale, a); return; }
+    std::vector<std::string> lines(1); std::istringstream is(s_note); std::string word;
+    const float room = std::min(w * 0.8f, (InPlay() ? 420.f : 1000.f) * u);              // (while playing, the quest's text stands at the left)
+    while (is >> word) { std::string& l = lines.back(); const std::string t = l.empty() ? word : l + " " + word; if (!l.empty() && GameTextWidth(font, t.c_str()) * u > room) lines.push_back(word); else l = t; }
+    float wide = 0; for (auto& l : lines) wide = std::max(wide, GameTextWidth(font, l.c_str()) * u);
+    const float row = 40.f * u; float y = 264.f * u - row * lines.size();
+    ImDrawList* dl = ImGui::GetForegroundDrawList(); dl->AddRectFilled(ImVec2((w - wide) * 0.5f - 24.f * u, y - 12.f * u), ImVec2((w + wide) * 0.5f + 24.f * u, 264.f * u + 8.f * u), IM_COL32(0, 0, 0, (int)(a * 150)));
+    // (this font's letters stand a little to the right of and below their place)
+    for (auto& l : lines) { GameText(dl, font, (w - GameTextWidth(font, l.c_str()) * u) * 0.5f - 5.f * u, y - 6.f * u, u, HudColor(a), l.c_str()); y += row; }
+}
 bool MenuDraws() { return s_ready && (PlayDraws() || g_cfg.showFps || (s_noteTick && GetTickCount() - s_noteTick < s_noteFor)); }
 void MenuDraw(IDirect3DDevice9* dev) {
     if (!s_ready) return;
@@ -50,7 +66,7 @@ void MenuDraw(IDirect3DDevice9* dev) {
     ImGui::NewFrame();
     if (PlayDraws()) PlayDraw(dev, (float)s_w, (float)s_h);
     if (g_cfg.showFps) { char t[64]; snprintf(t, 64, "%.0f FPS  %.1f ms", s_fps, s_ms); ImVec2 z = ImGui::CalcTextSize(t); Box(ImVec2(s_w - z.x - 18 * s_scale, 12 * s_scale), t, 8 * s_scale, 1.f); }
-    if (note) { float a = std::min(1.f, ((int)s_noteFor - (int)(GetTickCount() - s_noteTick)) / 600.f); ImVec2 z = ImGui::CalcTextSize(s_note); Box(ImVec2((s_w - z.x) * 0.5f, s_h - z.y - 30 * s_scale), s_note, 16 * s_scale, a); }
+    if (note) Note(dev, std::min(1.f, ((int)s_noteFor - (int)(GetTickCount() - s_noteTick)) / 600.f));
     ImGui::Render();
     ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
 }

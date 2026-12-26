@@ -215,8 +215,9 @@ static void ReleaseTargets() {
 }
 
 // Shaders survive a Reset (they are not in the default pool); only the render targets go.
-static void SmaaDrop(bool all);
+static void SmaaDrop(bool all); static void LensLost();
 void PostFxLost() {
+    LensLost();
     ReleaseTargets();
     SmaaDrop(false);
 }
@@ -1763,12 +1764,14 @@ static bool AaOnBackBuffer(IDirect3DDevice9* dev, IDirect3DSurface9* rt, const c
 }
 // The world is drawn and the HUD is not yet (engine.cpp): anti-aliasing, then the mod's effects, on the picture in rt.
 bool PostFxRender(IDirect3DDevice9* dev, IDirect3DSurface9* bb);
+#include "lens.inc"
 void PostFxAaNow(IDirect3DDevice9* dev) {
     IDirect3DSurface9* rt = nullptr;
     if (g_aaDone || !g_cam.ok || FAILED(dev->GetRenderTarget(0, &rt)) || !rt) return;      // no world in this frame: a menu's or a film's picture
     if (s_lastReal) { rt->Release(); rt = AaBackIsReal(dev); rt->AddRef(); }
     if (AaOnBackBuffer(dev, rt, "before the HUD")) LastDrop(); else AaPictureBack(dev);
     GpuProfLabel(dev, "effects page");
+    LensRender(dev, rt);
     PostFxRender(dev, rt);
     GpuProfLabel(dev, "HUD");
     rt->Release();

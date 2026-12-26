@@ -1,4 +1,4 @@
-Fallout 3 GOTY Edition Reborn 1.12
+Fallout 3 GOTY Edition Reborn 1.13
 ==================================
 
 Modern PC fixes and options for Fallout 3 (GOG, Game of the Year Edition,
@@ -34,7 +34,7 @@ UPDATES
   with the checksum GitHub names, and when anything goes wrong everything stays
   as it was. Without a connection nothing happens. The only thing sent is the
   question itself, as any browser asks for that page.
-  Versions up to 1.11 can not do this yet: 1.12 has to be copied by hand.
+  Versions up to 1.11 can not do this yet: copy the new one by hand once.
 
 UNINSTALL
   Delete d3d9.dll and the Fallout3Reborn folder.
@@ -50,6 +50,8 @@ Display
   - Any resolution up to 8K, ultrawide and super ultrawide: the world shows
     more at the sides, nothing is stretched, the HUD sits at the screen's
     edges (or in the middle 16:9: Camera page, Wide Screen HUD)
+  - Aspect Ratio: the screen's own, or 4:3, 16:10, 16:9, 21:9, 32:9 with black
+    bars
   - Fullscreen, borderless window or windowed; render scale 50 to 200%
   - A resolution of another shape than the screen's is shown in its own shape
   - Changes that need a new start make one: in the main menu the game closes
@@ -80,7 +82,9 @@ Frame rate
       8 places in the open Wasteland              200 to 306 (3 over 240)
       Point Lookout                               202
     DirectX 9 made 207 to 382 in the six places it was measured in. Render
-    Scale at 90% gave the slowest place a sixth more (measured with 1.01)
+    Scale at 90% gave the slowest place a sixth more (measured with 1.01).
+    Since 1.13 the open land takes 3 to 6% more time for its finer grass and
+    the shade at the foot of plants; rooms are as fast as before
 
 Picture
   - Anti-aliasing before the HUD: TAA (the default; it follows the camera,
@@ -92,9 +96,17 @@ Picture
   - The MSAA the launcher had: 2x, 4x and 8x, with its options for
     transparency (leaves, hair, fences) and water. Ambient occlusion works
     with it on AMD's cards and with Vulkan
-  - The game's own textures at their full size, nothing left out and nothing
-    scaled up, all with the 16x filter: distant land, distant trees and grass
-    had to do without it
+  - The game's own textures at their full size, nothing left out, all with the
+    16x filter: distant land, distant trees and grass had to do without it.
+    None is scaled up but the pictures that grass, leaves and twigs are cut out
+    of (see Grass)
+  - Grass: its blades are one to three dots wide in the game's pictures and
+    looked like strings of lumps close up. The mod draws them anew on a grid
+    four times as fine (leaves and twigs: twice), from the game's own pictures
+    alone, no AI and no other textures. Their edges are even with every kind of
+    anti-aliasing. It is done once, when a picture is first needed, and kept in
+    Fallout3Reborn\cache (about 60 MB, may be deleted). fixGrass=0 in
+    Fallout3Reborn.ini turns it off
   - Further objects, people, items, land, trees, grass and lights than the
     game's Ultra. At Maximum everything the engine has loaded is drawn, at any
     distance: trees with all their leaves, faces that look and blink, the
@@ -107,20 +119,16 @@ Picture
     On Radeon cards the engine kept the shadow map's distances in 8 bits:
     shadows came off what casts them and spots lay on lit walls. They get the
     32-bit kind now
-  - Ambient occlusion (new to this game)
-  - Contact shadows (Shadows page, new to this game): by day, grass, stones,
-    poles and walls throw small shadows on what is right next to them. People
-    and animals throw them too but get none: on them they were dark triangles
-    that jumped with every step (up to version 1.11). They
-    are as dark as the hour and the weather make them. Off, Short or Long; 0.06
-    ms of the graphics card's time at 3840x2160
+  - Ambient occlusion (Shadows page, new to this game): corners, and the ground
+    right next to things, are a little darker. Of plants only the foot gets it,
+    and the ground around it, smoothed over the whole plant so that nothing
+    flickers between the blades
   - Overall Look: one switch between the game's original look and the mod's
 
 Menus
-  - The letters and signs of the main menu, the pause menu and all others are
-    drawn smooth at the screen's resolution. At 4K they were small pictures
-    stretched, with ragged edges. The HUD you see while playing is the game's
-    own, pixel for pixel; HUD Text (Camera page) smooths it as well
+  - The letters and signs of the menus and the HUD are the game's own, drawn
+    the way the game draws them, and so are the mod's own messages. Up to 1.12
+    the mod smoothed the letters of the menus; that is gone
   - The pages of the Pip-Boy and the terminals have as many pixels as the
     screen is wide. They had 1280x720 on every screen, and at 3840x2160 the
     frames around the buttons were thinner than one of those pixels: parts of
@@ -154,20 +162,21 @@ Extras (a page of its own; every one can be turned off or changed there)
   - Third Person View: the camera in the middle or closer behind the right or
     the left shoulder (Original as it comes)
   - Hit Marker (off as it comes)
-  - Gyro Aiming (Controller page): turn a DualShock 4, DualSense or Switch
-    controller to aim, only while aiming or always, 0.5 to 6 times as far as
-    you turn it (off as it comes). Tested with a made-up controller, for want
-    of a real one
-
   - Update Check (on as it comes): see UPDATES above
 
 One switch each
   - Hit Blur: the blur when you are shot or something explodes near you
   - Drink/Rad Blur: the blur of alcohol, drugs, addiction and radiation
-  - Motion blur, depth of field, bloom, eye adaptation, color
-    grading, heat haze, sun glare, sun rays, blood on the
-    screen, camera shake, ambient occlusion, vignette, film grain, chromatic
-    aberration, dithering, idle camera
+  - Motion blur, depth of field, bloom, eye adaptation, color grading, heat
+    haze, sun glare, sun rays, blood on the screen, camera shake, ambient
+    occlusion, dithering, idle camera
+  - Light Shafts (Effects page): the beams of light painted at windows, holes
+    in roofs and big lamps
+  - Lamp Glow (Effects page): the glow painted around lamps
+  - Picture page: Vignette, Film Grain, Chromatic Aberration, Halo Glow (a glow
+    around lights), Lens Flare, Lens Dirt (dust on the glass that shows near
+    lights), Lens Distortion (the bend of a wide lens; the HUD and the menus
+    stay straight). All of them are the mod's own and off as they come
   - Head Bob (Camera page): the view going up and down with each step
   - Weapon Sway (Camera page): the hands and the weapon moving while you stand,
     walk, run and aim. Shots, reloading and blows look as ever
@@ -200,6 +209,12 @@ Controllers
     pictures follow
   - Look speed for each axis, stick response, dead zones, inverted camera,
     vibration strength, A and B swapped
+  - Gyro aiming with DualShock 4, DualSense and Switch controllers: only while
+    aiming or always (off as it comes), 0.25 to 6 times as far as you turn the
+    controller; at 1.00 exactly as far. Gyro Space: Player Space, World Space,
+    Local Yaw or Local Roll. It calibrates itself while the controller lies
+    still, or with Calibrate Now. Tested with a made-up controller, for want of
+    a real one
   - Fixed: the Pip-Boy's Items page had no Equip and Drop for a controller
     that came after the game was loaded
 
@@ -360,6 +375,18 @@ Fixes
       small place of The Pitt: the engine forgets that place behind you,
       and then did not know where the pile lies
     - a game is loaded (quickload) while you look at a pile of ash
+  - New in 1.13, from this mod's sister for Fallout: New Vegas
+    - Light rims around blades of grass: the game's pictures are a third
+      brighter there. Each blade has its own color to its edge now
+    - With MSAA the blades were half as wide again as they are
+    - Whenever the game saved, one picture flashed without ambient occlusion:
+      the game draws the world twice for it, and it went onto the first
+    - The contact shadows of 1.08 to 1.12 are gone: they made black patches in
+      the grass that flickered with every step
+    - The rows, arrows and buttons of the mod's pages in the Settings menu stand
+      in line, on every shape of screen, with the keyboard and with a controller
+    - The film picture behind the pause menu ended in hard edges on 21:9 and
+      32:9 screens
   - New in 1.12: mistakes that Fallout: New Vegas, two years later, makes with
     the same engine. Each was looked up in Fallout 3's own program; these are
     the ones it makes too.
@@ -433,8 +460,8 @@ Fixes
 
 NOT IN THIS GAME
 ----------------
-  - Fallout 3 has no screen-space reflections, lens dirt, chromatic aberration
-    or vignette of its own (the last two are the mod's)
+  - Fallout 3 has no screen-space reflections, lens dirt, lens flare, chromatic
+    aberration or vignette of its own (all but the first are the mod's)
   - The glow of the HUD is painted into its pictures and letters: there is
     nothing to switch off
   - Its camera does not turn back behind the player by itself, and it has no
@@ -446,7 +473,7 @@ KNOWN LIMITS
 ------------
   - Lakes and rivers close by and the widest views of the Wasteland are the
     slowest places: 200 to 240 FPS at 4K on the PC it was made on
-  - The menu's background picture stays 16:9 on wider screens
+  - The main menu's background picture stays 16:9 on wider screens
   - Graphics cards count MSAA by the pixel: 8x at 4K took a third of the frame
     rate in Megaton (140 instead of 212 FPS at 4x)
 
@@ -466,8 +493,8 @@ LICENCES
 --------
 The mod is released under the MIT licence. It contains DXVK (zlib licence), SDL
 3 (zlib), MinHook (BSD 2-clause), Dear ImGui (MIT), SMAA (MIT), libogg and
-libvorbis (BSD 3-clause), zlib-ng (zlib), the sharpening of FidelityFX CAS
-(MIT), the upscaling of FidelityFX FSR 1 (MIT) and the controller layouts of
+libvorbis (BSD 3-clause), zlib-ng (zlib), GamepadMotionHelpers (MIT), the
+sharpening of FidelityFX CAS (MIT) and the controller layouts of
 SDL_GameControllerDB (zlib). Their licences are in the licenses folder.
 
 Fallout 3 is (c) Bethesda Softworks.

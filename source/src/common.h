@@ -17,8 +17,8 @@
 #include <vector>
 
 #define F3R_NAME    "Fallout 3 GOTY Edition Reborn"
-#define F3R_VERSION "1.12"
-#define F3R_VERSION_W L"1.12"
+#define F3R_VERSION "1.13"
+#define F3R_VERSION_W L"1.13"
 
 // ---------------------------------------------------------------- logging
 void Log(const char* fmt, ...);
@@ -38,6 +38,7 @@ struct Settings {
     int width = 0, height = 0;  // 0 = desktop
     int refresh       = 0;     // 0 = highest available
     int displayMode   = DM_BORDERLESS;
+    int aspect        = 0;     // the picture's shape: 0 the screen's, 1 4:3, 2 16:10, 3 16:9, 4 21:9, 5 32:9
     int renderScale   = 100;   // percent of the resolution the game renders at (50..200)
     int vsync         = 1;
     int fpsCap        = 0;     // 0 = match refresh rate
@@ -70,25 +71,27 @@ struct Settings {
     int   canopy      = 1;     // the trees' shadows on the ground
     int   ao          = 2;     // ambient occlusion: 0 off, 1 medium, 2 high
     float aoStrength  = 1.f;
-    int   contact     = 1;     // the sun's shadows of what is near: 0 off, 1 short, 2 long
     int   selfShadow  = 1;     // people's shadows fall on themselves
     // the game's effects
     int   motionBlur = 1, dof = 1, bloom = 1, sunbeams = 0, heat = 1, radialBlur = 1, drinkBlur = 1, colorGrade = 1, eyeAdapt = 1, fog = 1, fogIndoors = 1, tint = 1, sunGlare = 1, screenBlood = 1;
+    int   lightShafts = 1;     // the shafts of light from windows, lamps and holes in the roof, the game's own
+    int   lampGlow    = 1;     // the glow painted around lamps
     // the mod's effects
     float shine       = 0.2f;    // specular light on surfaces, 0 none
     float highlights  = 0.2f;    // 0 to 1: how much what is brighter than white is held back
     float sharpen     = 0.f;
     int   vignetteOn  = 0, chromaOn = 0, grainOn = 0;
+    int   halo = 0, flare = 0, lensDirt = 0, lensBend = 0;      // lens.inc
     float vignette    = 0.35f, chroma = 0.3f, grain = 0.25f;
     int   dither      = 1;
     float brightness = 0.f, contrast = 1.f, saturation = 1.f, vibrance = 0.f, gamma = 1.f, temperature = 0.f;
-    int   hudSmooth   = 0;     // the HUD's letters and signs: 0 as the game draws them, 1 drawn along their edges like the menus'
     int   hudEdges    = 1;     // wide screens: the HUD at the screen's edges (0: in the middle 16:9)
     // controller
     int   padExtra    = 1;     // PlayStation / Switch / generic pads through SDL
     int   padAuto     = 1;     // prompts follow what was used last: the pad or keyboard and mouse
     int   gyro        = 0;     // turning the controller turns the view: 0 no, 1 while aiming, 2 always
-    float gyroSpeed   = 2.f;   // how many times as far
+    int   gyroSpace   = 0;     // which way counts: 0 player space, 1 world space, 2 local yaw, 3 local roll
+    float gyroSpeed   = 2.f;   // 1: the view turns as far as the controller
     int   padStyle    = 0;     // button pictures: 0 the pad in use, 1 Xbox, 2 PlayStation, 3 Nintendo
     float deadzoneL = 0.f, deadzoneR = 0.f, stickCurve = 1.f, camSensX = 1.f, camSensY = 1.f;
     int   invertX = 0, invertY = 0;

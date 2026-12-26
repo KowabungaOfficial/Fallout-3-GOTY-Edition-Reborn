@@ -31,7 +31,7 @@ static void Steps(const char* name, int page, size_t off, bool dec, float a, flo
 }
 static std::vector<std::pair<int, int>> s_sizes;                  // Resolution: the choices (0, 0: the screen's own)
 static int s_sizePick = 0, s_lookPick = 0;                        // two entries that stand for more than one setting
-static const size_t kSize = (size_t)-1, kLook = (size_t)-2;
+static const size_t kSize = (size_t)-1, kLook = (size_t)-2, kCalibrate = (size_t)-3;
 static void Build() {
     if (!s_defs.empty()) return;
     const std::vector<float> three = {0, 1, 2}; const std::vector<const char*> dist = {"Original", "Far", "Farthest"};
@@ -45,6 +45,7 @@ static void Build() {
       for (size_t i = 1; i < s_sizes.size(); ++i) { char b[32]; snprintf(b, sizeof(b), "%dx%d", s_sizes[i].first, s_sizes[i].second); s_text.push_back(new std::string(b)); n.push_back(s_text.back()->c_str()); v.push_back((float)i); }
       Add("Resolution", PG_GRAPHICS, kSize, false, true, v, n); }
     Add("Display Mode", PG_GRAPHICS, I(displayMode), true, three, {"Fullscreen", "Borderless", "Windowed"});
+    Add("Aspect Ratio", PG_GRAPHICS, I(aspect), true, {0, 1, 2, 3, 4, 5}, {"Screen", "4:3", "16:10", "16:9", "21:9", "32:9"});
     Add("Render Scale", PG_GRAPHICS, I(renderScale), true, {50, 60, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200}, {"50%", "60%", "67%", "75%", "80%", "90%", "100%", "110%", "125%", "150%", "175%", "200%"});
     Add("Renderer", PG_GRAPHICS, I(renderer), true, {0, 1}, {"Vulkan", "DirectX 9"});
     OnOff("V-Sync", PG_GRAPHICS, I(vsync), true);
@@ -74,16 +75,16 @@ static void Build() {
     OnOff("Tree Shadows", PG_SHADOWS, I(canopy), true);
     Add("Ambient Occlusion", PG_SHADOWS, I(ao), false, three, {"Off", "Medium", "High"});
     Steps("Occlusion Strength", PG_SHADOWS, F(aoStrength), 0.25f, 2.f, 0.25f, "%.0f%%", 100);
-    Add("Contact Shadows", PG_SHADOWS, I(contact), false, three, {"Off", "Short", "Long"});
     // Effects
     OnOff("Motion Blur", PG_EFFECTS, I(motionBlur)); OnOff("Depth of Field", PG_EFFECTS, I(dof)); OnOff("Hit Blur", PG_EFFECTS, I(radialBlur)); OnOff("Drink/Rad Blur", PG_EFFECTS, I(drinkBlur)); OnOff("Bloom", PG_EFFECTS, I(bloom));
     { std::vector<float> v; std::vector<const char*> n; for (int i = 0; i <= 10; ++i) { v.push_back(i * 0.1f); n.push_back(i ? Text("%.0f%%", i * 10) : "Off"); }
       Add("Soft Highlights", PG_EFFECTS, F(highlights), false, v, n); Add("Surface Shine", PG_EFFECTS, F(shine), false, v, n); }
-    OnOff("Eye Adaptation", PG_EFFECTS, I(eyeAdapt)); OnOff("Color Tint", PG_EFFECTS, I(tint)); OnOff("Color Grading", PG_EFFECTS, I(colorGrade)); OnOff("Fog Outdoors", PG_EFFECTS, I(fog)); OnOff("Fog Indoors", PG_EFFECTS, I(fogIndoors)); OnOff("Heat Haze", PG_EFFECTS, I(heat));
+    OnOff("Eye Adaptation", PG_EFFECTS, I(eyeAdapt)); OnOff("Color Tint", PG_EFFECTS, I(tint)); OnOff("Color Grading", PG_EFFECTS, I(colorGrade)); OnOff("Fog Outdoors", PG_EFFECTS, I(fog)); OnOff("Fog Indoors", PG_EFFECTS, I(fogIndoors)); OnOff("Light Shafts", PG_EFFECTS, I(lightShafts)); OnOff("Lamp Glow", PG_EFFECTS, I(lampGlow)); OnOff("Heat Haze", PG_EFFECTS, I(heat));
     OnOff("Sun Glare", PG_EFFECTS, I(sunGlare)); OnOff("Sun Rays", PG_EFFECTS, I(sunbeams)); OnOff("Blood on Screen", PG_EFFECTS, I(screenBlood)); OnOff("Camera Shake", PG_EFFECTS, I(cameraShake)); OnOff("Lighting Fixes", PG_EFFECTS, I(fixLight));
     // Picture
     Steps("Sharpening", PG_PICTURE, F(sharpen), 0.f, 1.f, 0.1f, "%.0f%%", 100);
     OnOff("Vignette", PG_PICTURE, I(vignetteOn)); OnOff("Film Grain", PG_PICTURE, I(grainOn)); OnOff("Chromatic Aberr.", PG_PICTURE, I(chromaOn));
+    OnOff("Halo Glow", PG_PICTURE, I(halo)); OnOff("Lens Flare", PG_PICTURE, I(flare)); OnOff("Lens Dirt", PG_PICTURE, I(lensDirt)); OnOff("Lens Distortion", PG_PICTURE, I(lensBend));
     Steps("Contrast", PG_PICTURE, F(contrast), 0.7f, 1.3f, 0.05f, "%.0f%%", 100); Steps("Saturation", PG_PICTURE, F(saturation), 0.f, 1.6f, 0.1f, "%.0f%%", 100);
     Steps("Vibrance", PG_PICTURE, F(vibrance), 0.f, 1.f, 0.1f, "%.0f%%", 100); Steps("Gamma", PG_PICTURE, F(gamma), 0.7f, 1.4f, 0.05f, "%.2f", 1); Steps("Warmth", PG_PICTURE, F(temperature), -0.5f, 0.5f, 0.1f, "%+.0f", 10);
     OnOff("Dithering", PG_PICTURE, I(dither));
@@ -93,7 +94,7 @@ static void Build() {
     Steps("Pip-Boy FOV", PG_CAMERA, F(fovPipboy), 41.f, 80.f, 3.f, "%.0f", 1);
     OnOff("Head Bob", PG_CAMERA, I(headBob)); OnOff("Weapon Sway", PG_CAMERA, I(weaponSway));
     OnOff("Idle Camera", PG_CAMERA, I(idleCamera));
-    Add("Wide Screen HUD", PG_CAMERA, I(hudEdges), true, {0, 1}, {"Centered", "Edges"}); Add("HUD Text", PG_CAMERA, I(hudSmooth), false, {0, 1}, {"Original", "Smooth"});
+    Add("Wide Screen HUD", PG_CAMERA, I(hudEdges), true, {0, 1}, {"Centered", "Edges"});
     OnOff("Skip Title Cards", PG_CAMERA, I(skipIntro)); OnOff("Skip Launcher", PG_CAMERA, I(skipLauncher)); OnOff("Save Backups", PG_CAMERA, I(saveBackups)); OnOff("Crash Guard", PG_CAMERA, I(crashGuard));
     OnOff("Mouse Acceleration", PG_CAMERA, I(mouseAccel), true);
     OnOff("Full Radio Volume", 0x20, I(fixAudio));                 // on the game's own Audio page
@@ -114,7 +115,8 @@ static void Build() {
     Add("Dead Zone Left", PG_PAD, F(deadzoneL), false, {0, 0.05f, 0.08f, 0.1f, 0.15f, 0.2f, 0.25f, 0.3f}, {"Original", "5%", "8%", "10%", "15%", "20%", "25%", "30%"});
     Add("Dead Zone Right", PG_PAD, F(deadzoneR), false, {0, 0.05f, 0.08f, 0.1f, 0.15f, 0.2f, 0.25f, 0.3f}, {"Original", "5%", "8%", "10%", "15%", "20%", "25%", "30%"});
     OnOff("Invert Look X", PG_PAD, I(invertX)); OnOff("Invert Look Y", PG_PAD, I(invertY));
-    Add("Gyro Aiming", PG_PAD, I(gyro), false, three, {"Off", "When Aiming", "Always"}); Steps("Gyro Speed", PG_PAD, F(gyroSpeed), 0.5f, 6.f, 0.5f, "%.1fx", 1);
+    Add("Gyro Aiming", PG_PAD, I(gyro), false, three, {"Off", "While Aiming", "Always On"}); Steps("Gyro Sensitivity", PG_PAD, F(gyroSpeed), 0.25f, 6.f, 0.25f, "%.2f", 1);
+    Add("Gyro Space", PG_PAD, I(gyroSpace), false, {0, 1, 2, 3}, {"Player Space", "World Space", "Local Yaw", "Local Roll"}); Add("Gyro Calibration", PG_PAD, kCalibrate, false, false, {0, 1}, {"Automatic", "Calibrate Now"});
     Steps("Vibration", PG_PAD, F(vibration), 0.f, 1.5f, 0.1f, "%.0f%%", 100);
     OnOff("Swap A and B", PG_PAD, I(swapAB)); OnOff("PlayStation, Switch", PG_PAD, I(padExtra), true);
 }
@@ -124,12 +126,13 @@ static std::vector<std::pair<UserOption*, int>> s_live;           // the entries
 static bool s_touched = false, s_changed = false, s_later = false; static int s_page = 0; static DWORD s_changedAt = 0;
 static float Get(const Def& d) {
     if (d.off == kSize) { for (size_t i = 0; i < s_sizes.size(); ++i) if (s_sizes[i] == std::make_pair(g_cfg.width, g_cfg.height)) return (float)i; return 0; }
-    if (d.off == kLook) return (float)SettingsLookNow();
+    if (d.off == kLook) return (float)SettingsLookNow(); if (d.off == kCalibrate) return 0;
     const char* p = (const char*)&g_cfg + d.off; return d.dec ? *(const float*)p : (float)*(const int*)p;
 }
+void GyroCalibrate(); extern int g_calibrating; static bool s_calibrating = false;
 static void Put(const Def& d, float v) {
     if (d.off == kSize) { const auto& s = s_sizes[std::min((size_t)v, s_sizes.size() - 1)]; g_cfg.width = s.first; g_cfg.height = s.second; return; }
-    if (d.off == kLook) { if (v < 1.5f) SettingsLook((int)v); return; }
+    if (d.off == kLook) { if (v < 1.5f) SettingsLook((int)v); return; } if (d.off == kCalibrate) { if (v > 0.5f) { GyroCalibrate(); s_calibrating = true; } return; }
     char* p = (char*)&g_cfg + d.off; if (d.dec) *(float*)p = v; else *(int*)p = (int)lroundf(v);
 }
 static int Nearest(const Def& d, float v) { int b = 0; for (size_t i = 1; i < d.v.size(); ++i) if (fabsf(d.v[i] - v) < fabsf(d.v[b] - v) - 1e-4f) b = (int)i; return b; }
@@ -156,13 +159,33 @@ static void Trait(void* tile, const char* name, float v) {
     const int id = ((int (__cdecl*)(const char*, int))0xbecd70)(name, -1);
     ((void (__fastcall*)(void*, void*, int, float, int))0xbee190)(tile, nullptr, id, v, 1);
 }
+static float TraitOf(void* tile, int id) { return tile ? ((float (__fastcall*)(void*, void*, int))0xbecf40)(tile, nullptr, id) : 0.f; }
+static int TraitId(const char* n) { return ((int (__cdecl*)(const char*, int))0xbecd70)(n, -1); }
+struct Link { Link* next; Link* prev; void* tile; };              // a menu part's children: a list at +4; its name at +0x20
+template <class F> static void Children(void* t, F f) { if (t) for (Link* k = *(Link**)((uint8_t*)t + 4); k; k = k->next) if (k->tile) f(k->tile); }
+static void* Child(void* t, const char* name) { void* r = nullptr; Children(t, [&](void* c) { const char* n = *(const char**)((uint8_t*)c + 0x20); if (n && !strcmp(n, name)) r = c; }); return r; }
 static void* Part(int id) { uint8_t* m = Menu(); return m ? *(void**)(m + 0x28 + id * 4) : nullptr; }
+// How far the arrows stand from the middle of a value (room for the longest one), and how wide the list of pages is (the same
+// room before the longest name as after it; the letters bring a little of their own).
+float GameTextWidth(int font, const char* t);
+static float s_arrows = 108.f, s_listWide = 173.f;
+// How wide the mod's pages are: on a narrow screen (4:3) as wide as the game's own, or they would reach into the list of pages.
+static float PageWide() { const float w = 960.f * g_aspect; return (w + 640.f) * 0.5f + 5.f <= w - 169.f - s_listWide ? 640.f : 575.f; }
+template <class F> static void Rows(F f) { Children(Part(2), f); }
 static void (__fastcall* o_FillPage)(void*, void*, uint32_t);
 static void __fastcall Hk_FillPage(void* m, void* e, uint32_t page) {
     const bool ours = page >= PG_GRAPHICS;
-    Trait(Part(2), "width", ours ? 640.f : 500.f); Trait(Part(2), "_number_of_visible_items", ours ? 12.f : 9.f);
+    Trait(Part(2), "width", ours ? PageWide() : 500.f); Trait(Part(2), "_number_of_visible_items", ours ? std::min(12.f, floorf((940.f - TraitOf(Part(2), TraitId("y"))) / 52.f)) : 9.f);     // as many rows as the screen has room for (the pause menu begins lower)
     o_FillPage(m, e, page);
-    if (ours) Trait(*(void**)((uint8_t*)m + 4), "_center_x", 495.f);  // where the values stand
+    void* menu = *(void**)((uint8_t*)m + 4);
+    if (ours) { Trait(menu, "_center_x", PageWide() - 73.f - s_arrows); return; }                  // where the values stand: the right arrow ends as far inside the box as the names begin
+    // On the game's own pages the words (On, Off, colors) stand 10 to the right of the sliders' middle: under each other they line up.
+    const float mid = TraitOf(menu, TraitId("_center_x")); bool sliders = false;
+    Rows([&](void* row) { if (void* s = Child(row, "lb_meter_hotrect")) sliders = sliders || TraitOf(s, TraitId("visible")) != 0; });
+    if (sliders && mid > 0) Rows([&](void* row) {
+        if (void* v = Child(row, "lb_toggle_value")) Trait(v, "_x", mid);
+        else if (void* s = Child(row, "lb_meter_hotrect")) if (TraitOf(s, TraitId("visible")) == 0) Trait(row, "user3", 15.f);     // "Action Mapping": its arrow under the sliders' arrows
+    });
 }
 static void ShowPage(int page) {
     uint8_t* m = Menu(); if (!m) return;
@@ -171,15 +194,15 @@ static void ShowPage(int page) {
     Hk_FillPage(m, nullptr, page);
 }
 static void (__fastcall* o_MenuMade)(void*, void*, uint32_t, uint32_t);
-static float TraitOf(void* tile, int id) { return tile ? ((float (__fastcall*)(void*, void*, int))0xbecf40)(tile, nullptr, id) : 0.f; }
-// The last names of the list come down to where "Defaults" and "Back" are, which are longer with a controller's buttons:
-// the list stands a little further to the left.
+static double s_pause = 1.3333;
+static void LineUp();
 static void __fastcall Hk_MenuMade(void* m, void* e, uint32_t a, uint32_t b) {
+    s_pause = std::max(1.3333, g_aspect * 0.75);                   // the pause menu's film picture reaches the edges of wider screens too
     Trait(Part(1), "_number_of_visible_items", 12.f); o_MenuMade(m, e, a, b);
-    static const int x = ((int (__cdecl*)(const char*, int))0xbecd70)("x", -1);
-    const float now = TraitOf(Part(1), x); if (now > 40.f) Trait(Part(1), "x", now - 24.f);
+    Trait(Part(1), "width", s_listWide); LineUp();
 }
 template <int P> static void __cdecl Open() { ShowPage(P); }
+bool MenuPage(int p) { if (!Menu()) return false; ShowPage(p); return true; }      // (tests)
 static bool InGameNow() { uint8_t* m = Menu(); return m && (At<uint32_t>((uint32_t)(uintptr_t)m + 0x1a0) & 1); }
 // ------------------------------------------------------------------ settings that need the game started again
 // Back in the main menu the game closes and opens again by itself. In a running game it asks first, saves ("RebornRestart",
@@ -263,10 +286,18 @@ static void __cdecl Hk_BuildLists() {
     static const struct { const char* n; void (__cdecl* f)(); } kPages[] = {{"Graphics", &Open<PG_GRAPHICS>}, {"Detail", &Open<PG_DETAIL>}, {"Shadows", &Open<PG_SHADOWS>}, {"Effects", &Open<PG_EFFECTS>},
         {"Picture", &Open<PG_PICTURE>}, {"Camera", &Open<PG_CAMERA>}, {"Controller", &Open<PG_PAD>}, {"Extras", &Open<PG_PLAY>}};
     for (auto& p : kPages) { Option* o = (Option*)Alloc(sizeof(Option)); if (!o) return; *o = {(void*)0xe07ffc, p.n, p.f, 4}; Append(0xf6b3a8, o); }
+    {   // the room for the longest value and for the longest page's name
+        float value = 0, name = 0; Option** l = At<Option**>(0xf6b3ac); const int nl = At<int>(0xf6b3b0);
+        for (auto& d : s_defs) for (const char* n : d.n) value = std::max(value, GameTextWidth(7, n));
+        for (int i = 0; i < nl; ++i) if (l[i] && l[i]->page == 4 && l[i]->name) name = std::max(name, GameTextWidth(7, l[i]->name));
+        if (value > 40 && value < 300) s_arrows = ceilf(value * 0.5f) + 9.f;
+        if (name > 40 && name < 400) s_listWide = std::max(155.f, ceilf(name) + 36.f);
+        Log("Settings menu: longest value %.0f, arrows %.0f; longest page %.0f, list %.0f", value, s_arrows, name, s_listWide);
+    }
     for (size_t i = 0; i < s_defs.size(); ++i) {
         const Def& d = s_defs[i];
         UserOption* o = (UserOption*)Alloc(sizeof(UserOption)); if (!o) return;
-        ((void* (__cdecl*)(void*, const char*, void*, int, int, int, int, ...))0x67a6c0)(o, d.name, (void*)&Changed, d.page, d.v.size() <= 3 ? 0 : 1, 0, d.page >= PG_GRAPHICS ? 0x5a : 0x37);
+        ((void* (__cdecl*)(void*, const char*, void*, int, int, int, int, ...))0x67a6c0)(o, d.name, (void*)&Changed, d.page, d.v.size() <= 3 ? 0 : 1, 0, d.page >= PG_GRAPHICS ? (int)s_arrows : 45);
         o->count = (int)d.v.size();                                // the names after the constructor: it takes them one by one
         o->names = (const char**)Alloc(4 * o->count); if (!o->names) { o->count = 0; continue; }
         for (int k = 0; k < o->count; ++k) o->names[k] = d.n[k];
@@ -296,6 +327,26 @@ static void PipBoyPages() {
     for (uint32_t make : {0x619a90u, 0x619a60u, 0x619a20u, 0x619980u}) { void* t = ((void* (__cdecl*)())(uintptr_t)make)(); if (t) ((void (__fastcall*)(void*, void*, int, float, int))0xbee190)(t, nullptr, 0xfa3, 0.f, 1); }
     Log("The Pip-Boy's pages are made again for the %s", pad ? "controller" : "keyboard");
 }
+// "Defaults" and "Back" stand on the rows of the list of pages, which now reaches down beside them, and end where the names of
+// the menu's own column end. With a controller its button pictures stand there, and the words to the left of them.
+static void LineUp() {
+    auto named = [](void* t, const char* n) { const char* is = t ? *(const char**)((uint8_t*)t + 0x20) : nullptr; return is && !strcmp(is, n); };
+    void *col = Part(0), *list = Part(1), *def = Part(4), *back = Part(5);
+    if (!named(col, "main_container") || !named(list, "settings_container") || !named(def, "main_defaults_button") || !named(back, "main_back_button")) return;
+    static const int X = TraitId("x"), Y = TraitId("y"), W = TraitId("width"), X_ = TraitId("_x"), Y_ = TraitId("_y"), V = TraitId("visible");
+    auto put = [](void* t, const char* n, int id, float v) { if (fabsf(TraitOf(t, id) - v) > 0.1f) Trait(t, n, v); };
+    // The list of pages stands a little further to the left than the game has it, away from "Defaults" and "Back"; on a narrow
+    // screen as far to the right as the page beside it needs, up to the menu's own column.
+    const float edge = TraitOf(col, X) + TraitOf(col, W), page = (960.f * g_aspect + PageWide()) * 0.5f + 5.f;
+    if (edge < 400) return;
+    const bool pictures = TraitOf(Child(back, "xbox_button"), V) != 0;                  // a controller's: "Defaults" and "Back" reach further to the left
+    put(list, "x", X, std::max(edge - 249.f - s_listWide, std::min(page, edge - (pictures ? 164.f : 139.f) - s_listWide)));
+    const float top = TraitOf(list, Y) + 10.f, row = 48.f, own = 890.f;                 // the first name's height; the rows; where the game writes "Back"
+    if (top < 100 || top > 700) return;
+    const float y = top + row * floorf((own - top) / row + 0.5f) - 12.f;                // (the word begins 12 below its button's edge)
+    put(back, "_y", Y_, y); put(def, "_y", Y_, y - row);
+    put(def, "_x", X_, edge - (pictures ? 50.f : 6.f));
+}
 static int s_calm = 0;
 // the main menu is there and waits, and no question is open
 bool UpdateMenuFree() { return s_calm > 30 && Menu() && !InGameNow() && !((bool (__cdecl*)(int, int))0x61ac60)(0x3e9, 0); }
@@ -306,10 +357,17 @@ void NativeMenuFrame() {
     was = now;
     SaveChanges();
     if (g_cfg.fixCrashes) PipBoyPages();
+    if (Menu()) LineUp();
     // the title cards before the main menu: on to the last one, as a key press does
     static int cards = 0; uint8_t* load = At<uint8_t*>(0x10769ac);
     int& calm = s_calm; calm = Menu() && !InGameNow() && (!load || !At<uint8_t>(0xf6ae1c)) ? calm + 1 : 0;       // the main menu is there and waits
     LoadAfterRestart(calm > 30);
+    if (s_calibrating) {                                                  // Gyro Calibration, Calibrate Now
+        bool GyroThere(); static DWORD from = 0; if (!from) from = GetTickCount() | 1;
+        if (!GyroThere()) { MenuNote(g_cfg.gyro ? "There is no controller in use that has a gyro" : "Turn Gyro Aiming on first", 5000); s_calibrating = false; from = 0; }
+        else if (g_calibrating == 2 || GetTickCount() - from > 8000) { MenuNote(g_calibrating == 2 ? "The gyro is calibrated" : "The gyro could not be calibrated", 4000); g_calibrating = 0; s_calibrating = false; from = 0; }
+        else MenuNote("Calibrating the gyro: lay the controller down and leave it still", 1000);
+    }
     if ((g_cfg.skipIntro || s_quick) && cards < 40 && At<uint8_t>(0xf6ae1c) && load && Menu() && ++cards % 4 == 0) ((void (__fastcall*)(void*))0x658af0)(load);
 }
 // "Reset your control mappings?" is answered after its page may have closed (the page closes when the player changes between
@@ -331,4 +389,5 @@ void NativeMenuInstall() {
     GameCodeHook((void*)0x67f920, (void*)&Hk_FillPage, (void**)&o_FillPage, "a page of the Settings menu");
     GameCodeHook((void*)0x681540, (void*)&Hk_MenuMade, (void**)&o_MenuMade, "the Settings menu's list");
     GameCodeHook((void*)0x6809b0, (void*)&Hk_Back, (void**)&o_Back, "Back in the Settings menu");
+    { static const uint8_t was[6] = {0xdd, 0x05, 0x08, 0x63, 0xe0, 0x00}; const double* p = &s_pause; if (!memcmp((void*)0x681ae9, was, 6)) WriteMem((void*)0x681aeb, &p, 4); else Log("The pause menu's picture stays as wide as it is"); }
 }

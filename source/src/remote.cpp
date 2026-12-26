@@ -241,6 +241,7 @@ static std::string AskGame(const std::string& q) {
         if (c == "ropen") { for (Node* o = (Node*)(m + 0x98); o; o = o->next) if (o->it && n++ == atoi(a.c_str())) { *(uint8_t**)0x1076864 = o->it->data; ((void (__cdecl*)(void*))0x672d90)(o->it->data); return "open"; } return "only " + std::to_string(n); }
         uint8_t* pick = nullptr; for (Node* o = (Node*)(m + 0x60); o; o = o->next) if (o->it) { ++n; if (!pick && o->it->data != *(uint8_t**)0x1076eec) pick = o->it->tile; } if (!pick) return "nothing to repair with, " + std::to_string(n);
         *(uint8_t**)(m + 0x6c) = atoi(a.c_str()) ? nullptr : pick; ((void (__thiscall*)(void*, int, void*))(*(void***)m)[3])(m, 0xe, pick); return "clicked, before: " + std::to_string(n); }
+    if (c == "mpage") { bool MenuPage(int); return MenuPage((int)strtoul(a.c_str(), nullptr, 16)) ? "shown" : "no menu"; }      // a page of the Settings menu
     if (c == "mclick") {         // mclick <menu's class, hexadecimal> <button>
         uint8_t* m = ((uint8_t* (__cdecl*)(uint32_t))0xbeaf00)(strtoul(a.c_str(), nullptr, 16)); if (m) m = ((uint8_t* (__thiscall*)(void*))0xbeab90)(m); if (!m) return "no such menu";
         ((void (__thiscall*)(void*, int, void*))(*(void***)m)[3])(m, atoi(b.c_str()), nullptr); return "pressed"; }
@@ -277,6 +278,35 @@ void RemoteGameTick() { { void HeapTick(), PlayerTick(); HeapTick(); PlayerTick(
         uint8_t* ref = ((uint8_t* (__cdecl*)(uint32_t))0x455190)(strtoul(l.c_str() + 1, nullptr, 16)); void** sel = (void**)(*(uint8_t**)0x1075b24 + 0xf0), *was = *sel;
         if (ref) { *sel = ref; Log("Console: %s -> %d", l.c_str(), ConsoleRun(l.c_str() + 10)); *sel = was; } return; }
     if (!l.empty()) Log("Console: %s -> %d", l.c_str(), ConsoleRun(l.c_str()));
+}
+// film <name> <pictures> <a second>: what the screen shows, 1280 wide, each picture the same step of the game's time later (raw 4:2:0)
+void RemoteConsole(const std::string& s);
+static struct { FILE* f; volatile int left; int w, h; } s_film = {};
+static void FilmFrame(IDirect3DDevice9* dev) {
+    if (s_film.left <= 0 || !s_film.f) return;
+    IDirect3DSurface9 *bb = nullptr, *rt = nullptr, *sys = nullptr; D3DSURFACE_DESC d; D3DLOCKED_RECT r;
+    if (SUCCEEDED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb)) && SUCCEEDED(bb->GetDesc(&d))) {
+        const int w = 1280, h = (int)(1280.0 * d.Height / d.Width / 2 + 0.5) * 2;
+        if (!s_film.w) { s_film.w = w; s_film.h = h; const int hd[4] = {0x4d4c4946, w, h, s_film.left}; fwrite(hd, 4, 4, s_film.f); }
+        // by halves, so that every point of the picture counts
+        IDirect3DSurface9* from = bb; from->AddRef(); int fw = d.Width, fh = d.Height;
+        while (from) {
+            const bool last = fw / 2 <= w; const int tw = last ? w : fw / 2, th = last ? h : fh / 2; IDirect3DSurface9* to = nullptr;
+            if (FAILED(dev->CreateRenderTarget(tw, th, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &to, nullptr)) || FAILED(dev->StretchRect(from, nullptr, to, nullptr, D3DTEXF_LINEAR))) { if (to) to->Release(); from->Release(); from = nullptr; break; }
+            from->Release(); from = nullptr; if (last) { rt = to; break; } from = to; fw = tw; fh = th;
+        }
+        if (rt && SUCCEEDED(dev->CreateOffscreenPlainSurface(w, h, D3DFMT_X8R8G8B8, D3DPOOL_SYSTEMMEM, &sys, nullptr)) && SUCCEEDED(dev->GetRenderTargetData(rt, sys)) && SUCCEEDED(sys->LockRect(&r, nullptr, D3DLOCK_READONLY))) {
+            std::vector<uint8_t> Y(w * h), U(w * h / 4), V(w * h / 4);
+            for (int y = 0; y < h; y += 2) for (int x = 0; x < w; x += 2) {
+                int sr = 0, sg = 0, sb = 0;
+                for (int k = 0; k < 4; ++k) { const uint8_t* p = (uint8_t*)r.pBits + (y + (k >> 1)) * r.Pitch + 4 * (x + (k & 1)); const int B = p[0], G = p[1], R = p[2]; sr += R; sg += G; sb += B; Y[(y + (k >> 1)) * w + x + (k & 1)] = (uint8_t)((47 * R + 157 * G + 16 * B + 128) / 256 + 16); }
+                const int i = y / 2 * (w / 2) + x / 2; U[i] = (uint8_t)((-26 * sr - 87 * sg + 112 * sb + 512) / 1024 + 128); V[i] = (uint8_t)((112 * sr - 102 * sg - 10 * sb + 512) / 1024 + 128);
+            }
+            sys->UnlockRect(); fwrite(Y.data(), 1, Y.size(), s_film.f); fwrite(U.data(), 1, U.size(), s_film.f); fwrite(V.data(), 1, V.size(), s_film.f);
+        }
+    }
+    if (sys) sys->Release(); if (rt) rt->Release(); if (bb) bb->Release();
+    --s_film.left;
 }
 static void Shot(FILE* f, int kind) { InterlockedExchange(&g_shotWanted, kind); for (int i = 0; i < 100 && g_shotWanted; ++i) Sleep(50); fprintf(f, g_shotWanted ? "no frame\n" : "saved\n"); }
 static void Note(const char* t) { if (FILE* n = _wfopen((g_modDir + L"times.txt").c_str(), L"a")) { fprintf(n, "%s\n", t); fclose(n); } }      // (goes on over restarts)
@@ -345,13 +375,15 @@ static void Run(FILE* f, const std::string& line) {
         fprintf(f, ok ? "updated\n" : "update failed %lu\n", GetLastError());
         if (ok) { fflush(f); RestartGame(); }
     }
-    else if (c == "talk" || c == "ask" || c == "perk" || c == "tell" || c == "mclick" || c == "ropen" || c == "rclick" || c == "pdrop" || c == "ash" || c == "pick" || c == "howmany" || c == "nulltest" || c == "mtell" || c == "mset" || c == "bugtest") { s_answered = false; EnterCriticalSection(&s_cs); s_console.push_back("@" + line); LeaveCriticalSection(&s_cs); for (int i = 0; i < 300 && !s_answered; ++i) Sleep(10); fprintf(f, "  %s\n", s_answered ? s_answer.c_str() : "no answer"); }
+    else if (c == "talk" || c == "ask" || c == "perk" || c == "tell" || c == "mclick" || c == "mpage" || c == "ropen" || c == "rclick" || c == "pdrop" || c == "ash" || c == "pick" || c == "howmany" || c == "nulltest" || c == "mtell" || c == "mset" || c == "bugtest") { s_answered = false; EnterCriticalSection(&s_cs); s_console.push_back("@" + line); LeaveCriticalSection(&s_cs); for (int i = 0; i < 300 && !s_answered; ++i) Sleep(10); fprintf(f, "  %s\n", s_answered ? s_answer.c_str() : "no answer"); }
     else if (c == "restart") RestartGame();
     else if (c == "fixes") { void FixesReport(FILE*); FixesReport(f); }
     else if (c == "oldzlib") { extern int g_oldZlib; is >> g_oldZlib; }
     else if (c == "blurs") { extern int g_blurSeen[4], g_blurCut[4]; fprintf(f, "frames with effects: other %d, hits %d (%d without blur), drinks %d (%d), VATS %d (%d)\n", g_blurSeen[0], g_blurSeen[1], g_blurCut[1], g_blurSeen[2], g_blurCut[2], g_blurSeen[3], g_blurCut[3]); memset(g_blurSeen, 0, 16); memset(g_blurCut, 0, 16); }
     else if (c == "texaudit") { void AuditTextures(FILE*); AuditTextures(f); }
     else if (c == "samplers") { void AuditSamplers(FILE*); AuditSamplers(f); }
+    else if (c == "kinds") { void GrassKinds(FILE*); GrassKinds(f); }
+    else if (c == "onlygrass") { extern UINT g_grassOnly; is >> g_grassOnly; }
     else if (c == "drawn") { void AuditDrawn(FILE*); AuditDrawn(f); }
     else if (c == "dumpcfg") { void AuditSettings(FILE*); AuditSettings(f); }
     else if (c == "poke") { std::string a; float v = 0; is >> a >> v; const uint32_t p = strtoul(a.c_str(), nullptr, 16); if (p > 0x400000 && p < 0x1180000) { DWORD o; VirtualProtect((void*)(uintptr_t)p, 4, PAGE_READWRITE, &o); *(float*)(uintptr_t)p = v; } }
@@ -389,6 +421,7 @@ static void Run(FILE* f, const std::string& line) {
     else if (c == "voices") { int SoundVoices(); fprintf(f, "voices opened: %d\n", SoundVoices()); }
     else if (c == "sample") { int ms = 2000; is >> ms; void PerfSample(int); PerfSample(ms); }
     else if (c == "note") { std::string r; std::getline(is, r); Note(r.c_str()); }
+    else if (c == "say") { std::string r; std::getline(is, r); MenuNote(r.c_str(), 6000); }      // one of the mod's messages
     else if (c == "env") { std::string k, v; is >> k >> v; SetEnvironmentVariableA(k.c_str(), v.empty() ? nullptr : v.c_str()); }
     else if (c == "saverestart") { void SaveAndRestart(); SaveAndRestart(); }
     else if (c == "still") { extern int g_stillLog; is >> g_stillLog; Sleep(300); }
@@ -410,6 +443,13 @@ static void Run(FILE* f, const std::string& line) {
         g_shotFreeze = true; snprintf(g_shotName, sizeof(g_shotName), "%s_a", n.c_str()); Shot(f, 2);
         extern int TaaRefReset(); g_taaRef = 0; Sleep(30); g_taaRef = 64; TaaRefReset(); Sleep(900);
         snprintf(g_shotName, sizeof(g_shotName), "%s_b", n.c_str()); Shot(f, 2); g_taaRef = 0; g_dbgFreeze = false;
+    }
+    else if (c == "film") {
+        std::string n; int k = 150; float fps = 30; is >> n >> k >> fps; extern volatile float g_dbgStep;
+        FILE* o = _wfopen((g_modDir + L"film_" + std::wstring(n.begin(), n.end()) + L".yuv").c_str(), L"wb"); if (!o) return; setvbuf(o, nullptr, _IOFBF, 1 << 20);
+        g_dbgStep = 1.f / fps; Sleep(100); s_film.w = 0; s_film.f = o; std::string say; std::getline(is, say); s_film.left = k; for (int i = 0; i < 6000 && s_film.left > 0; ++i) { if (!say.empty() && s_film.left < k / 2) { RemoteConsole(say.c_str() + 1); say.clear(); } Sleep(20); }      // (what follows goes to the console half way through)
+       
+        s_film.left = 0; Sleep(60); s_film.f = nullptr; fclose(o); g_dbgStep = 0.f; fprintf(f, "%dx%d\n", s_film.w, s_film.h);
     }
     else if (c == "chain") { if (FILE* a = _wfopen((g_modDir + L"Fallout3Reborn.log").c_str(), L"rb")) { if (FILE* b = _wfopen((g_modDir + L"log-all.txt").c_str(), L"ab")) { char t[4096]; size_t n; while ((n = fread(t, 1, sizeof t, a)) > 0) fwrite(t, 1, n, b); fclose(b); } fclose(a); } std::string n; is >> n; wchar_t w[64]; MultiByteToWideChar(CP_ACP, 0, n.c_str(), -1, w, 64); if (MoveFileExW((g_modDir + w).c_str(), (g_modDir + L"cmd.txt").c_str(), MOVEFILE_REPLACE_EXISTING)) RestartGame(); else fprintf(f, "no such file\n"); }
     else if (c == "fresh") { SetEnvironmentVariableW(L"F3R_FRESH", L"1"); RestartGame(); }
@@ -439,8 +479,9 @@ static void Run(FILE* f, const std::string& line) {
         }
         frames = g_remoteFrames; fprintf(f, "%.0f fps: %d times the guard up, %.3f s on average, %.2f s at most\n", frames / (double)sec, n, n ? all / n : 0, most);
     }
-    else if (c == "gyro") { extern float g_gyroTest[2]; is >> g_gyroTest[0] >> g_gyroTest[1]; }      // degrees a second to the left, up (sdlpad 1 or 2)
+    else if (c == "gyro") { extern float g_gyroTest[3], g_gyroGravity[3], g_gyroSum[2]; float v[6] = {0, 0, 0, 0, 1, 0}; int n = 0; while (n < 6 && is >> v[n]) ++n; memcpy(g_gyroTest, v, 12); if (n > 3) memcpy(g_gyroGravity, v + 3, 12); fprintf(f, "so far %.2f left, %.2f up\n", g_gyroSum[0], g_gyroSum[1]); g_gyroSum[0] = g_gyroSum[1] = 0; }      // degrees a second to the left, up (sdlpad 1 or 2)
     else if (c == "angle") { const float* r = (const float*)(*(uint8_t**)0x107a104 + 0x20); fprintf(f, "angle: %.1f to the right, %.1f down\n", r[2] * 57.29578f, r[0] * 57.29578f); }
+    else if (c == "padtell") { void PadTell(FILE*); PadTell(f); }
     else if (c == "clocks") { int sec = 10; is >> sec; void ClockReport(FILE*, int); ClockReport(f, sec); }
     else if (c == "oldjump") { int on = 1; is >> on; g_dbgOldJump = on != 0; }
     else if (c == "freeze") { int on = 1; is >> on; g_dbgFreeze = on != 0; }
@@ -478,6 +519,10 @@ static void Run(FILE* f, const std::string& line) {
                 char nm[64] = "?"; if (!ReadMem(o[1], nm, 60)) strcpy(nm, "?"); nm[60] = 0;
                 fprintf(f, "%s %u: %s cb %08X flags %X", base == 0xF6B3A8u ? "option" : "user", i, nm, o[2], o[3]); if (base != 0xF6B3A8u) fprintf(f, " type %d value %d default %d w %d count %d onSelect %08X", (int)o[4], (int)o[5], (int)o[6], (int)o[7], (int)o[8], o[11]); fprintf(f, "\n"); }
         }
+    } else if (c == "order") { extern int g_orderSay; is >> g_orderSay;
+    } else if (c == "planttune") { extern float g_plantTune[4]; is >> g_plantTune[0] >> g_plantTune[1] >> g_plantTune[2] >> g_plantTune[3];
+    } else if (c == "aoold") { extern int g_aoOld; is >> g_aoOld;
+    } else if (c == "latesolid") { extern int g_lateSolid, g_worldAgain; fprintf(f, "solid things drawn after the first plant: %d; world drawn anew: %d\n", g_lateSolid, g_worldAgain); g_lateSolid = g_worldAgain = 0;
     } else if (c == "aoshow") { extern int g_aoShow; is >> g_aoShow; }
     else if (c == "motion") { extern int g_motionStat[4]; memset(g_motionStat, 0, sizeof g_motionStat); Sleep(500); fprintf(f, "seen %d drawn %d new %d still %d\n", g_motionStat[0], g_motionStat[1], g_motionStat[2], g_motionStat[3]); }
     else if (c == "sdlpad") { is >> g_sdlTest; Sleep(300); fprintf(f, "%s", InputDescribePads().c_str()); }
@@ -493,7 +538,7 @@ static void Run(FILE* f, const std::string& line) {
     else if (c == "wheel") { int z = -120; is >> z; s_mz += z; Sleep(60); }
     else if (c == "con") { std::string r; std::getline(is, r); while (!r.empty() && r[0] == ' ') r.erase(0, 1); EnterCriticalSection(&s_cs); s_console.push_back(r); LeaveCriticalSection(&s_cs); Sleep(120); }
     else if (c == "q") { std::string r; std::getline(is, r); while (!r.empty() && r[0] == ' ') r.erase(0, 1); EnterCriticalSection(&s_cs); s_console.push_back(r); LeaveCriticalSection(&s_cs); Sleep(15); }      // like con, without waiting
-    else if (c == "sun") { extern int g_sunLog; g_sunLog = 1; extern float g_sunLight[3]; fprintf(f, "light from everywhere %.3f, sun %.3f, ratio used %.2f\n", g_sunLight[0], g_sunLight[1], g_sunLight[2]); }
+    else if (c == "sun") { extern int g_sunLog; g_sunLog = 1; }
     else if (c == "turn") { float z = 0, x = 0; is >> z >> x; s_turnZ = z; s_turnX = x; }
     else if (c == "cams") { CamLogNow(); Sleep(200); }
     else if (c == "jump" || c == "walk") {   // how high and long the player jumps, how fast he walks: the same at every frame rate
@@ -573,7 +618,6 @@ static void Run(FILE* f, const std::string& line) {
         for (int i = 24; i > 0; --i) { const int k = (at - i + 256) % 256; fprintf(f, " %.1f>%.2f", t[0][k] * 1e3, t[1][k] * 1e3); } fprintf(f, "\n");
     }
     else if (c == "grass") { void GrassTell(FILE*); GrassTell(f); }
-    else if (c == "nopeople") { extern int g_noPeople; is >> g_noPeople; }
     else if (c == "bugs") { void BugsTell(FILE*); BugsTell(f); }
     else if (c == "ownerwait") { extern int g_ownerWait; is >> g_ownerWait; }
     else if (c == "guard") { void GuardCommand(FILE*, uint32_t, uint32_t); uint32_t size = 0, mb = 1000; is >> std::hex >> size >> std::dec >> mb; GuardCommand(f, size, mb); }      // guard <size, hexadecimal> [MB of address space]; guard: what was found
@@ -584,9 +628,10 @@ static void Run(FILE* f, const std::string& line) {
     else if (c == "loops") { void LoopsReport(FILE*); extern bool g_dbgOldLoops; int v = -1; is >> v; if (v >= 0) g_dbgOldLoops = !v; LoopsReport(f); }     // loops 0: animations loaded from now on stay as they are in the files
     else if (c == "mapsize") { void LocalMapSize(); extern int g_dbgMap; is >> g_dbgMap; LocalMapSize(); }     // the local map's pictures from now on (0: as set for the screen)
     else if (c == "taarate") { extern int g_taaRate; is >> g_taaRate; }
+    else if (c == "rims") { extern int g_rimOff, g_rimDraws; is >> g_rimOff; g_rimDraws = 0; Sleep(1000); fprintf(f, "grass drawn with rims in a second: %d\n", g_rimDraws); }      // 0 even edges, 1 as the game cuts, 2 without the rims
     else if (c == "cutoff") { extern int g_cutOff; is >> g_cutOff; }
     else if (c == "cuts") { extern int g_cutDraws; g_cutDraws = 0; Sleep(1000); fprintf(f, "draws with clean edges in a second: %d\n", g_cutDraws); }
-    else if (c == "tileoff") { extern int g_tileOff; is >> g_tileOff; }      // 1 letters and signs as the game stretches them, 2 the Pip-Boy's glow
+    else if (c == "glowoff") { extern int g_glowOff; is >> g_glowOff; }      // 1 the Pip-Boy's glow as the game draws it
     else if (c == "oldpip") { extern bool g_dbgSmallPip; void MenuPictureSize(int); extern int g_bbW; int n = 0; is >> n; g_dbgSmallPip = n; MenuPictureSize(g_bbW); }
     else if (c == "mist") { void MistReport(FILE*); MistReport(f); }
     else if (c == "anim") { void AnimCommand(FILE*, int, const std::string&); int ms = 3000; std::string n; is >> ms >> n; AnimCommand(f, ms, n); }     // anim <ms> [file]: how often everybody near is drawn in a new pose
@@ -676,9 +721,10 @@ static LRESULT CALLBACK TestWndProc(HWND w, UINT m, WPARAM a, LPARAM b) {
     if ((m == WM_ACTIVATEAPP && !a) || (m == WM_ACTIVATE && LOWORD(a) == WA_INACTIVE) || (m == WM_NCACTIVATE && !a) || m == WM_KILLFOCUS) return DefWindowProcA(w, m, a, b);
     return CallWindowProcA(s_wndProc, w, m, a, b);
 }
+void RemoteConsole(const std::string& s) { EnterCriticalSection(&s_cs); s_console.push_back(s); LeaveCriticalSection(&s_cs); Sleep(120); }
 bool g_shotFreeze = false; void RecPresent();
 void RemoteFrame(IDirect3DDevice9* dev) {
-    RecPresent();
+    RecPresent(); FilmFrame(dev);
     if (!s_wndProc && g_hwnd) { s_wndProc = (WNDPROC)GetWindowLongPtrA(GetAncestor(g_hwnd, GA_ROOT), GWLP_WNDPROC); SetWindowLongPtrA(GetAncestor(g_hwnd, GA_ROOT), GWLP_WNDPROC, (LONG_PTR)&TestWndProc); }
     InterlockedIncrement(&g_remoteFrames);
     if (!g_shotWanted) return;

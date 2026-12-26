@@ -14,6 +14,7 @@ bool SceneClear(IDirect3DDevice9* d, DWORD flags);             // before each Cl
 extern bool g_handsNear;                                       // the hands are drawn in the near half of the depth range
 void SceneFinish(IDirect3DDevice9* d);                         // before the HUD
 void ScenePresent();
+void SceneDraws(IDirect3DDevice9* d, int kind, bool person);                 // before each draw of the world's: which part of it comes now
 void SceneLost();
 void SceneFog(const float* fog);                               // the fog the world is drawn with (near, range, power)
 void AaTakePicture(IDirect3DDevice9* d);                       // postfx.cpp: the game's last picture goes into a texture of the mod's
