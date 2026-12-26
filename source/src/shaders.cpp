@@ -120,8 +120,8 @@ typedef HRESULT (WINAPI* SetSamp_t)(IDirect3DDevice9*, DWORD, D3DSAMPLERSTATETYP
 struct Samp { DWORD mn, mp, an, bi; };                          // smaller sizes: filter, blending, anisotropy, bias
 static Samp s_sWant[16], s_sNow[16]; static bool s_sFull = false;
 void SamplersReset();
-static void TurnedReset();
-void SamplersReset() { TurnedReset(); for (int i = 0; i < 16; ++i) s_sWant[i] = s_sNow[i] = {D3DTEXF_POINT, D3DTEXF_NONE, 1, 0}; s_sFull = false; }
+static void TurnedReset(); static bool s_marking = false;      // people are being marked
+void SamplersReset() { TurnedReset(); s_marking = false; for (int i = 0; i < 16; ++i) s_sWant[i] = s_sNow[i] = {D3DTEXF_POINT, D3DTEXF_NONE, 1, 0}; s_sFull = false; }
 static void SampPut(IDirect3DDevice9* d, DWORD i) {
     Samp w = s_sWant[i], &n = s_sNow[i];
     if (s_sFull && w.mp != D3DTEXF_NONE && w.mn >= D3DTEXF_LINEAR && w.mn <= D3DTEXF_ANISOTROPIC) {
@@ -223,7 +223,13 @@ void TurnedCamera(IDirect3DDevice9* d, const float* fr) {
     if (s_tNow) TurnedConst(d);
 }
 static bool s_aTest = false;
+// People and animals are marked in the scene's fourth channel while they are drawn: the contact shadows leave them out (scene.cpp). For that they are
+// "blended" with nothing: the colours as they are, the fourth channel times 0. What the game had set is put back after them, or when it sets one of these.
+static const D3DRENDERSTATETYPE kMark[] = {D3DRS_ALPHABLENDENABLE, D3DRS_SRCBLEND, D3DRS_DESTBLEND, D3DRS_BLENDOP, D3DRS_SEPARATEALPHABLENDENABLE, D3DRS_SRCBLENDALPHA, D3DRS_DESTBLENDALPHA, D3DRS_BLENDOPALPHA, D3DRS_COLORWRITEENABLE};
+static const DWORD kMarkTo[] = {TRUE, D3DBLEND_ONE, D3DBLEND_ZERO, D3DBLENDOP_ADD, TRUE, D3DBLEND_ZERO, D3DBLEND_ZERO, D3DBLENDOP_ADD, 15}; static DWORD s_markWas[9];
+static void MarkEnd(IDirect3DDevice9* d) { if (!s_marking) return; s_marking = false; for (int i = 8; i >= 0; --i) if (s_markWas[i] != kMarkTo[i]) o_SetRS(d, kMark[i], s_markWas[i]); }
 static HRESULT WINAPI Hk_SetRS(IDirect3DDevice9* d, D3DRENDERSTATETYPE t, DWORD v) {
+    if (s_marking && !g_modDraw) for (D3DRENDERSTATETYPE m : kMark) if (t == m) { MarkEnd(d); break; }
     if (!g_modDraw) {
         if (t == D3DRS_ZFUNC) { s_zf = v; if (s_tNow) v = TurnFunc(v); }
         else if (t == D3DRS_DEPTHBIAS) { s_bias = v; if (s_tNow) v = Minus(v); }
@@ -306,12 +312,17 @@ static HRESULT WINAPI Hk_SetView(IDirect3DDevice9* d, const D3DVIEWPORT9* v) {
 static HRESULT WINAPI Hk_Clear(IDirect3DDevice9* d, DWORD n, const D3DRECT* r, DWORD f, D3DCOLOR c, float z, DWORD st) {
     if (s_list == 2 && !g_modDraw) { char b[100]; snprintf(b, sizeof(b), "clear flags %lu color %08lx z %.2f", f, c, z); ListLine(b); }
     if (!g_modDraw && SceneClear(d, f)) { D3DVIEWPORT9 v; if (SUCCEEDED(d->GetViewport(&v))) { v.MinZ = s_tNow ? 0.5f : 0.f; v.MaxZ = s_tNow ? 1.f : 0.5f; o_SetView(d, &v); } return D3D_OK; }
+    if (!g_modDraw && g_mainRt && (f & D3DCLEAR_TARGET)) c |= 0xff000000;      // nobody is there yet
     if (!g_modDraw && (f & D3DCLEAR_ZBUFFER)) { if (g_stage == ST_DONE) { s_tOver = true; TurnedNow(d); } if (s_tNow) z = 1.f - z; }
     return o_Clear(d, n, r, f, c, z, st);
 }
+void ScenePlain(IDirect3DSurface9* s);
 static HRESULT WINAPI Hk_Stretch(IDirect3DDevice9* d, IDirect3DSurface9* a, const RECT* ar, IDirect3DSurface9* b, const RECT* br, D3DTEXTUREFILTERTYPE f) {
     if (s_list == 2 && !g_modDraw) { char t[300]; snprintf(t, sizeof(t), "stretch %s -> %s", SurfText(a).c_str(), SurfText(b).c_str()); ListLine(t); }
     if (!g_modDraw && (AaPictureFor(a) != a || AaPictureFor(b) != b)) AaPictureBack(d);
+    if (!g_modDraw && MsaaNow() && g_mainRt && g_stage == ST_WORLD && a && b) {
+        D3DSURFACE_DESC x, y; if (SUCCEEDED(a->GetDesc(&x)) && SUCCEEDED(b->GetDesc(&y)) && x.MultiSampleType != D3DMULTISAMPLE_NONE && y.MultiSampleType == D3DMULTISAMPLE_NONE && x.Width == y.Width && x.Height == y.Height && (int)y.Width == g_bbW && y.Format == D3DFMT_A16B16G16R16F) ScenePlain(b);
+    }
     return o_Stretch(d, a, ar, b, br, f);
 }
 
@@ -680,7 +691,7 @@ static inline uint32_t Slot(const void* p) { const uint32_t v = (uint32_t)(uintp
 // Which shaders place their points in their own way.
 static void Kind(Vs& v) {
     const std::string& n = v.name; auto is = [&](const char* p) { return n.compare(0, strlen(p), p) == 0; };
-    v.at.blend = is("HAIR") || is("SKIN") || is("SM3");
+    v.at.blend = is("HAIR") || is("SKIN") || is("SM3"); v.at.person = v.at.kind == MK_BONES || is("HAIR") || is("SKIN");
     if (is("STLEAF")) v.at.kind = MK_LEAF;
     else if (is("GRASS2")) {                                   // GRASS2000 to 2023 and GRASS23x000 to 023
         const int k = atoi(n.c_str() + (n[6] == '3' ? 8 : 6));
@@ -783,12 +794,20 @@ struct GlowDepth {
     }
     ~GlowDepth() { if (d) o_SetRS(d, D3DRS_ZWRITEENABLE, TRUE); }
 };
+bool ScenePeopleWanted();
+int g_noPeople = 0;                                               // (tests: nobody is marked)
+static void PersonMark(IDirect3DDevice9* d) {                     // from the first of them to the last in a row
+    const bool on = s_place->person && g_mainRt && g_stage == ST_WORLD && !g_noPeople && ScenePeopleWanted(); if (on == s_marking) return;
+    if (!on) { MarkEnd(d); return; }
+    for (int i = 0; i < 9; ++i) { s_markWas[i] = 0; d->GetRenderState(kMark[i], &s_markWas[i]); if (!i && s_markWas[0]) return; }      // (a layer over them: they are marked)
+    s_marking = true; for (int i = 0; i < 9; ++i) if (s_markWas[i] != kMarkTo[i]) o_SetRS(d, kMark[i], kMarkTo[i]);
+}
 static HRESULT WINAPI Hk_DrawP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT s, UINT n) {
     if (g_modDraw) return o_DrawP(d, t, s, n);
     if (s_list == 2) ListDraw(d, n);
     if (g_cfg.dbgRemote) AuditDraw(d, g_mainRt ? (int)g_stage : 0, s_curPs->c_str(), n);
     FxSwap fx(d);
-    WaterDraw(d);
+    PersonMark(d); WaterDraw(d);
     const HRESULT hr = o_DrawP(d, t, s, n);
     AfterDraw(d, {false, t, 0, 0, 0, s, n});
     return hr;
@@ -800,7 +819,7 @@ static HRESULT WINAPI Hk_DrawIP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT bv,
     if (s_list == 2) ListDraw(d, n);
     if (g_cfg.dbgRemote) AuditDraw(d, g_mainRt ? (int)g_stage : 0, s_curPs->c_str(), n);
     FxSwap fx(d);
-    WaterDraw(d); GlowDepth gd(d);
+    PersonMark(d); WaterDraw(d); GlowDepth gd(d);
     const HRESULT hr = o_DrawIP(d, t, bv, mv, nv, s, n);
     AfterDraw(d, {true, t, bv, mv, nv, s, n});
     return hr;
@@ -808,7 +827,7 @@ static HRESULT WINAPI Hk_DrawIP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT bv,
 static HRESULT WINAPI Hk_DrawPUP(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT n, const void* v, UINT st) {
     if (g_modDraw) return o_DrawPUP(d, t, n, v, st);
     if (s_list == 2) ListDraw(d, n);
-    FxSwap fx(d);
+    PersonMark(d); FxSwap fx(d);
     return o_DrawPUP(d, t, n, v, st);
 }
 void ButtonsInstall(IDirect3DDevice9* dev);

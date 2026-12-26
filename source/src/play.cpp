@@ -12,6 +12,7 @@ uint8_t* Player() { return At<uint8_t*>(0x107a104); }
 static uint8_t* Main() { return At<uint8_t*>(0x107a0d4); }
 bool PhotoOn();
 static bool InWorld() { uint8_t* p = Player(); return p && *(void**)(p + 0x3c) && *(void**)(p + 0x60) && !MenuModeNow() && !At<uint8_t>(0x107a0f6) && !At<void*>(0x10769ac) && Main(); }
+bool PlayInWorld() { return InWorld(); }
 bool InPlay() { return InWorld() && !Main()[6] && !At<int>(0x108d0a0); }      // no free camera, no V.A.T.S.
 // Is somebody who fights the player near him? (0x6F69A0 always says no for the player, and his own list of enemies (0x7706A0) keeps
 // those he left behind on the other side of a door.)

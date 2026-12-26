@@ -158,8 +158,10 @@ static HRESULT WINAPI Hk_GetAdapterIdentifier(IDirect3D9* d3d, UINT adapter, DWO
     return hr;
 }
 
+// Windows' own compatibility layer (apphelp.dll) wraps some of these functions for old games as well. The game asks for Direct3D twice
+// and gets the same functions: hooked a second time, the layer's wrapper would lead back here and round and round.
 void HookD3D9(IDirect3D9* d3d) {
-    void* p;
+    void* p; void** const vt = *(void***)d3d; static void** s_done[4] = {}; for (void**& t : s_done) { if (t == vt) return; if (!t) { t = vt; break; } }
     if ((p = VtableHook(d3d, 5,  (void*)&Hk_GetAdapterIdentifier))) o_GetAdapterIdentifier = (GetAdapterIdentifier_t)p;
     if ((p = VtableHook(d3d, 16, (void*)&Hk_CreateDevice)))        o_CreateDevice = (CreateDevice_t)p;
     if ((p = VtableHook(d3d, 6,  (void*)&Hk_GetAdapterModeCount))) o_GetAdapterModeCount = (GetAdapterModeCount_t)p;

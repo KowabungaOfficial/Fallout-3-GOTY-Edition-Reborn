@@ -206,13 +206,15 @@ static DWORD WINAPI MemoryWatch(LPVOID) {
             if (mbi.State == MEM_FREE && mbi.RegionSize > largest) largest = mbi.RegionSize;
             if ((uintptr_t)p + mbi.RegionSize < (uintptr_t)p) break;
         }
+        { extern volatile LONG g_roomLargest; g_roomLargest = (LONG)(largest >> 20); }
         bool newPeak = used > peak + (64ull << 20);
         if (used > peak) peak = used;
         DWORD now = GetTickCount();
         if (newPeak || now - last > 30000) {
             last = now;
-            Log("Memory: %llu MB of %llu MB address space in use (peak %llu MB), largest free block %llu MB",
-                used >> 20, ms.ullTotalVirtual >> 20, peak >> 20, largest >> 20);
+            char own[160]; void HeapState(char*, size_t); HeapState(own, sizeof own);
+            Log("Memory: %llu MB of %llu MB address space in use (peak %llu MB), largest free block %llu MB%s",
+                used >> 20, ms.ullTotalVirtual >> 20, peak >> 20, largest >> 20, own);
         }
     }
 }
@@ -256,6 +258,6 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
         g_cfg.vsync, g_cfg.renderer == R_VULKAN ? "vulkan" : "d3d9", g_cfg.fpsCap, g_cfg.fov);
     CreateThread(nullptr, 0, MemoryWatch, nullptr, 0, nullptr);
     RemoteStart();
-    EngineEarly();
+    { void HeapEarly(); HeapEarly(); } EngineEarly();
     return TRUE;
 }

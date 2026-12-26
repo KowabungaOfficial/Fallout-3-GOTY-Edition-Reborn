@@ -41,7 +41,11 @@ __attribute__((naked)) static void TurnInStub() {
 extern "C" __attribute__((naked)) void TurnOutStub() {
     __asm__ volatile("sub $4, %esp\n\t pushal\n\t pushfl\n\t call _TurnOut\n\t mov %eax, 36(%esp)\n\t popfl\n\t popal\n\t ret");
 }
-static void (__cdecl* o_Picture)();
+static void (__cdecl* o_PictureItself)();
+static void __cdecl o_Picture() {                       // what the picture leaves free (wide screens) is black, not the sky's color
+    uint8_t* r = *(uint8_t**)0x108f048; if (!r) { o_PictureItself(); return; }
+    uint32_t& back = *(uint32_t*)(r + 0x5e0); const uint32_t was = back; back = 0xff000000; o_PictureItself(); if (back == 0xff000000) back = was;
+}
 static void __cdecl Hk_Picture() {
     const bool main = GetCurrentThreadId() == s_main; if (!main) s_drawer = GetCurrentThreadId();
     uint8_t* r = *(uint8_t**)0x108f048; IDirect3DDevice9* d = r ? *(IDirect3DDevice9**)(r + 0x288) : nullptr;
@@ -118,11 +122,18 @@ static void* __fastcall TargetNow(uint8_t* r) {
     if (InterlockedIncrement(&s_noTarget) <= 10) Log("The interface was drawn without a target (thread %lu, the main one %lu, frame %d)", GetCurrentThreadId(), s_main, *(int*)(r + 0x200));
     return &s_no;
 }
+// Textures and trees nobody uses are thrown away now and then, and before every bigger piece of memory once the game's own is full
+// (0x433420, 0x8294A0). That needs a lock (0x108F080) the loading picture holds while it draws, and the loading picture needs one the
+// main thread holds while it loads a texture (the renderer's, +0x80): each waited for the other for good, the game stood still in the
+// loading screen. It is done only while no loading picture is drawn, and left out for this time otherwise.
+static void (__cdecl* o_Unused)(); static void (__fastcall* o_UnusedAll)(void*, void*, int); static volatile LONG s_later; extern bool g_dbgOldFixes;
+static void __cdecl Hk_Unused() { if (s_off || g_dbgOldFixes) { o_Unused(); return; } if (!TryEnterCriticalSection(&s_turn)) { InterlockedIncrement(&s_later); return; } o_Unused(); LeaveCriticalSection(&s_turn); }
+static void __fastcall Hk_UnusedAll(void* t, void* e, int how) { if (s_off || g_dbgOldFixes) { o_UnusedAll(t, e, how); return; } if (!TryEnterCriticalSection(&s_turn)) { InterlockedIncrement(&s_later); return; } o_UnusedAll(t, e, how); LeaveCriticalSection(&s_turn); }
 // for the mod's own hook on the scene (0x6ECBA0)
 void TurnBegin() { if (s_picture && GetCurrentThreadId() != s_drawer) InterlockedIncrement(&s_scene); if (!s_off) EnterCriticalSection(&s_turn); }
 void TurnEnd() { if (!s_off) LeaveCriticalSection(&s_turn); }
 void TurnsReport(FILE* f) {
-    char b[600]; size_t n = snprintf(b, sizeof b, "loading pictures drawn: %ld, left out: %ld; frames that did not begin: %ld; no target at the end: %ld; others drew at the same time:", s_drawn, s_left, s_failed, s_noTarget);
+    char b[600]; size_t n = snprintf(b, sizeof b, "loading pictures drawn: %ld, left out: %ld; cleared up later %ld; frames that did not begin: %ld; no target at the end: %ld; others drew at the same time:", s_drawn, s_left, s_later, s_failed, s_noTarget);
     for (auto& e : s_f) if (e.met && n < 500) n += snprintf(b + n, sizeof b - n, " %s %ld", e.what, e.met); if (s_scene) snprintf(b + n, sizeof b - n, " the scene %ld", s_scene);
     if (f) fprintf(f, "%s\n", b); else Log("%s", b);
 }
@@ -130,12 +141,13 @@ void TurnsInstall() {
     wchar_t v[8] = L""; GetEnvironmentVariableW(L"F3R_NOTURNS", v, 8); s_off = *v == L'1';
     InitializeCriticalSection(&s_turn); s_main = GetCurrentThreadId();
     uint8_t* m = (uint8_t*)VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE); if (!m) return;
-    GameCodeHook((void*)0x657fc0, (void*)&Hk_Picture, (void**)&o_Picture, "the loading picture"); if (!o_Picture) return;
+    GameCodeHook((void*)0x657fc0, (void*)&Hk_Picture, (void**)&o_PictureItself, "the loading picture"); if (!o_PictureItself) return;
     *v = 0; GetEnvironmentVariableW(L"F3R_LOADMS", v, 8); if (_wtoi(v) > 0) s_ms = _wtoi(v);
     *v = 0; GetEnvironmentVariableW(L"F3R_FAILFRAME", v, 8); s_failEach = _wtoi(v);
     *v = 0; GetEnvironmentVariableW(L"F3R_SLOWPIC", v, 8); s_slow = _wtoi(v); if (s_slow > 0) GameCodeHook((void*)0x6268d0, (void*)&Hk_DrawInterface, (void**)&o_DrawInterface, "the interface (test)");
     InitializeCriticalSection(&s_state); s_stopped = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!s_off && s_stopped && GameCodeHook((void*)0x6596b0, (void*)&Hk_Thread, (void**)&o_Thread, "the loading picture's thread")) GameCodeHook((void*)0x657ab0, (void*)&Hk_Stop, (void**)&o_Stop, "stopping the loading picture");
+    if (g_cfg.fixCrashes && !s_off) { GameCodeHook((void*)0x8294a0, (void*)&Hk_Unused, (void**)&o_Unused, "unused textures"); GameCodeHook((void*)0x433420, (void*)&Hk_UnusedAll, (void**)&o_UnusedAll, "unused textures and trees"); }
     GameCodeHook((void*)0x879e30, (void*)&Hk_BeginFrame, (void**)&o_BeginFrame, "the beginning of a frame");
     static const uint8_t kAsk1[10] = {0x8b, 0x01, 0x8b, 0x90, 0xcc, 0, 0, 0, 0xff, 0xd2}, kAsk2[10] = {0x8b, 0x11, 0x8b, 0x82, 0xcc, 0, 0, 0, 0xff, 0xd0};
     if (!memcmp((void*)0x627176, kAsk1, 10) && !memcmp((void*)0x627197, kAsk2, 10)) {
@@ -144,6 +156,7 @@ void TurnsInstall() {
     } else Log("The interface's target: the game's code is not as expected");
     const int n = sizeof s_f / sizeof *s_f;
     for (int i = 0; i < n; ++i) {
+        if (s_f[i].at == 0x69ff10 && g_cfg.fixCrashes) continue;                                                     // (fixes.cpp has it, and takes turns there)
         uint8_t* p = m + i * 16; p[0] = 0x68; *(uint32_t*)(p + 1) = i; p[5] = 0xe9; *(int32_t*)(p + 6) = (int32_t)((uint8_t*)&TurnInStub - (p + 10));      // push i; jmp TurnInStub
         GameCodeHook((void*)(uintptr_t)s_f[i].at, p, &s_f[i].orig, s_f[i].what);
     }

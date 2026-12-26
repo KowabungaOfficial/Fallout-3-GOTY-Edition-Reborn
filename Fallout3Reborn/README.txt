@@ -1,4 +1,4 @@
-Fallout 3 GOTY Edition Reborn 1.11
+Fallout 3 GOTY Edition Reborn 1.12
 ==================================
 
 Modern PC fixes and options for Fallout 3 (GOG, Game of the Year Edition,
@@ -21,6 +21,20 @@ INSTALL
 None of the game's files is changed. The mod gives the engine its settings in
 memory; Fallout.ini and FalloutPrefs.ini keep your own values. The mod's
 settings are in Fallout3Reborn\Fallout3Reborn.ini.
+
+UPDATES
+  A few seconds after the start the mod asks GitHub for its newest version. When
+  there is a newer one, the main menu asks you once per start:
+    Yes               downloads it, puts it in place and starts the game again.
+                      Your settings and saved games are not touched
+    No                not now; it asks again at the next start
+    Never Show Again  no more checks, until you turn on Update Check
+                      (Settings, Extras)
+  Nothing is downloaded before you say Yes. What was downloaded is compared
+  with the checksum GitHub names, and when anything goes wrong everything stays
+  as it was. Without a connection nothing happens. The only thing sent is the
+  question itself, as any browser asks for that page.
+  Versions up to 1.11 can not do this yet: 1.12 has to be copied by hand.
 
 UNINSTALL
   Delete d3d9.dll and the Fallout3Reborn folder.
@@ -95,7 +109,9 @@ Picture
     32-bit kind now
   - Ambient occlusion (new to this game)
   - Contact shadows (Shadows page, new to this game): by day, grass, stones,
-    poles and walls throw small shadows on what is right next to them. They
+    poles and walls throw small shadows on what is right next to them. People
+    and animals throw them too but get none: on them they were dark triangles
+    that jumped with every step (up to version 1.11). They
     are as dark as the hour and the weather make them. Off, Short or Long; 0.06
     ms of the graphics card's time at 3840x2160
   - Overall Look: one switch between the game's original look and the mod's
@@ -142,6 +158,8 @@ Extras (a page of its own; every one can be turned off or changed there)
     controller to aim, only while aiming or always, 0.5 to 6 times as far as
     you turn it (off as it comes). Tested with a made-up controller, for want
     of a real one
+
+  - Update Check (on as it comes): see UPDATES above
 
 One switch each
   - Hit Blur: the blur when you are shot or something explodes near you
@@ -342,6 +360,60 @@ Fixes
       small place of The Pitt: the engine forgets that place behind you,
       and then did not know where the pile lies
     - a game is loaded (quickload) while you look at a pile of ash
+  - New in 1.12: mistakes that Fallout: New Vegas, two years later, makes with
+    the same engine. Each was looked up in Fallout 3's own program; these are
+    the ones it makes too.
+    Crashes, freezes, memory:
+    - Whoever crosses the land fast leaves things behind that wait to be
+      deleted, 20 in each picture. Their list counts to 65,535 and then starts
+      again with a small piece of memory: a crash. The longer the list, the
+      more is deleted at a time now
+    - The game stood still for good when the next squares of land were due
+      while an earlier one had just been read
+    - Two threads let go of the same loaded piece (a texture's owner), or used
+      the list of loaded textures at once, or took the editor's marks out of
+      two models at once
+    - A texture file that was loaded in two sizes left a line in that list
+      that pointed at memory given back
+    - A person or a dress that went away while it waited for the graphics
+      card was read from memory that belonged to others by then
+    - Textures were thrown away while the loading picture was drawn: each
+      thread waited for the other
+    - Most of what the game needs comes from one piece of 200 MB. When it was
+      full, all textures were searched before each new block, and places took
+      longer and longer to load. It is 255 MB, and the search is made once in
+      three seconds as long as there is room elsewhere
+    - The one who talks to you, or with whom somebody else talks, is taken out
+      of the game altogether: the conversation ends
+    - The Pip-Boy was put on while it was being put on, over and over
+    - Font files longer than the game's own (from mods) and long menu files
+      wrote over what lay behind their room
+    - Things asked although they are not there: what is in the way while a
+      place is being loaded, the ground somebody lands on, who owns what is
+      stolen, movements whose body is gone, people far away
+    - Who comes off the list of targets in V.A.T.S. was looked at once more
+      after his place in it had been given back (found in these tests)
+    Playing:
+    - What a creature's resistance is raised or lowered by counted twice: 20
+      more were 40
+    - Hits of the Gauss Rifle (Operation: Anchorage) in V.A.T.S. counted
+      neither the critical damage nor the head
+    - Explosions did nothing to creatures that had come back to life
+    What is seen:
+    - Shadows of small, leaping and flying creatures were cut off, faded or
+      went out
+    - The weapon in the sights trembled a little far from the middle of the
+      map
+    - A muzzle flash left its light in the scene, turned down to nothing, where
+      it took the place of a real one
+    - Ambient occlusion works with MSAA in third person
+    - Grass: what is behind you stays, bare spots are not tried again and again,
+      and while you walk new grass comes bit by bit. Turning around costs a
+      third of the time it did (grassSteady=0 in Fallout3Reborn.ini turns it
+      off)
+    - The game's clock gets the mean of the last 16 frames: with V-Sync the
+      frames begin unevenly although they are shown evenly. And screens that
+      run at two rates in turns (120 and 240 Hz) get evenly spaced pictures
   - Where people come back some days after their death, the piles of ash and
     goo they had become stayed on the ground for good, one more with every
     death by an energy weapon, and opening one led to the living. A pile goes

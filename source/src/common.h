@@ -17,7 +17,8 @@
 #include <vector>
 
 #define F3R_NAME    "Fallout 3 GOTY Edition Reborn"
-#define F3R_VERSION "1.11"
+#define F3R_VERSION "1.12"
+#define F3R_VERSION_W L"1.12"
 
 // ---------------------------------------------------------------- logging
 void Log(const char* fmt, ...);
@@ -110,11 +111,13 @@ struct Settings {
     int   skipLauncher = 1;
     int   headBob = 1, weaponSway = 1;      // 1: as in the game
     int   saveBackups = 1;     // copies of the last five saves
+    int   updateCheck = 1;     // a look at GitHub for a newer release at the start (update.cpp)
     int   cursorFix   = 1;     // menus on wide screens: the cursor moves evenly in both directions
     int   mouseAccel  = 0;     // the game's mouse acceleration
     int   dxvkHud     = 0;
     int   gpuNvidia   = 0;     // the game is told it runs on a GeForce (its shaders for those cards)
     int   frameLatency = 1;
+    int   grassSteady = 1;     // grass out of sight stays, new grass comes bit by bit (grass.cpp)
     int   steadyTime  = 1;
     int   fixEdges    = 1;     // holes in fences, metal and concrete without black rims (shaders.cpp)
     int   fixGrass    = 1;     // blades of grass whole to their tips (grassart.cpp)

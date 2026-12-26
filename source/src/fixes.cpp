@@ -93,7 +93,8 @@ static void Seen(int k, float v) { if (v > g_lightMax[k]) g_lightMax[k] = v; }
 static bool NewLight() { return g_cfg.fixLight && !g_dbgOldFixes; }
 static void (__fastcall *o_BlastLight)(uint8_t*), (__fastcall *o_FlashLight)(uint8_t*), (__fastcall *o_ShotLight)(uint8_t*);
 static void __fastcall Hk_BlastLight(uint8_t* e) { o_BlastLight(e); if (uint8_t* l = *(uint8_t**)(e + 0xbc)) if (NewLight()) *(float*)(l + 0xc4) *= Bright(*(uint8_t**)(e + 0x1c), 0x80); if (uint8_t* l = *(uint8_t**)(e + 0xbc)) Seen(0, *(float*)(l + 0xc4)); }
-static void __fastcall Hk_FlashLight(uint8_t* m) { o_FlashLight(m); if (uint8_t* l = *(uint8_t**)(m + 0x10)) if (NewLight()) *(float*)(l + 0xc4) *= Bright(*(uint8_t**)(m + 0x14), 0x74); if (uint8_t* l = *(uint8_t**)(m + 0x10)) Seen(1, *(float*)(l + 0xc4)); }
+void FlashOver(uint8_t* m);
+static void __fastcall Hk_FlashLight(uint8_t* m) { o_FlashLight(m); FlashOver(m); if (uint8_t* l = *(uint8_t**)(m + 0x10)) if (NewLight()) *(float*)(l + 0xc4) *= Bright(*(uint8_t**)(m + 0x14), 0x74); if (uint8_t* l = *(uint8_t**)(m + 0x10)) Seen(1, *(float*)(l + 0xc4)); }
 static void __fastcall Hk_ShotLight(uint8_t* p) { o_ShotLight(p); if (uint8_t* l = *(uint8_t**)(p + 0x10c)) if (NewLight() && (*(uint32_t*)(p + 0xc0) >> 5 & 1)) *(float*)(l + 0xc4) *= Bright(*(uint8_t**)(p + 0x1c), 0x70); if (uint8_t* l = *(uint8_t**)(p + 0x10c)) Seen(2, *(float*)(l + 0xc4)); }
 
 // ------------------------------------------------------------------ repairs
@@ -244,7 +245,20 @@ static void __fastcall Hk_MoveStill(void* body, void* e, void* how, int player) 
 // off (0x691300): the next one is aimed at, or V.A.T.S. closes.
 static void (__fastcall* o_DrawAim)(uint8_t*, void*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
 static void __fastcall Hk_DrawAim(uint8_t* t, void* e, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t f, uint32_t g) {
-    void* who = *(void**)(t + 4); if (!who || ((void* (__thiscall*)(void*))(*(void***)who)[0x1d0 / 4])(who)) o_DrawAim(t, e, a, b, c, d, f, g);
+    void* who = *(void**)(t + 4); if (who && !((void* (__thiscall*)(void*))(*(void***)who)[0x1d0 / 4])(who)) return;
+    void TurnBegin(), TurnEnd(); TurnBegin(); o_DrawAim(t, e, a, b, c, d, f, g); TurnEnd();      // (in turns with the loading picture: turns.cpp)
+}
+// Whoever comes off that list was looked at once more after his place in it had been given back, to see who comes next (0x69137D): with
+// two or more aimed at, the engine went on from there through memory that was somebody else's. (Also when a mine is shot in V.A.T.S.)
+static void (__cdecl* o_NoTarget)(void*); int g_offList = 0;
+static void __cdecl Hk_NoTarget(void* who) {
+    if (g_dbgOldFixes) { o_NoTarget(who); return; }
+    struct Node { void** it; Node* next; }; Node* const list = (Node*)0x10774a8; auto find = [&] { Node* o = list; while (o && !(o->it && *o->it == who)) o = o->next; return o; };
+    for (int k = 0; k < 64 && find(); ++k) {
+        void* menu = At<void*>(0x1077448); if (At<void*>(0x108d014) == who && menu) ((void (__thiscall*)(void*, int, void*))(*(void***)menu)[3])(menu, 2, nullptr);      // on to the next one
+        if (Node* o = find()) { ((void (__thiscall*)(void*, void*))0x421610)(list, o); ++g_offList; }
+        if (!list->it && !list->next && At<void*>(0x1077448)) ((void (__thiscall*)(void*))0x68db00)(At<void*>(0x1077448));
+    }
 }
 static void (__fastcall* o_LoseAim)(void*, void*, void*);
 static void __fastcall Hk_LoseAim(void* vats, void* e, void* who) {
@@ -447,7 +461,9 @@ static void __fastcall Hk_WaterEnds(uint8_t* list) {
     o_WaterEnds(list); EnterCriticalSection(&s_leftCs); s_left.erase(std::remove_if(s_left.begin(), s_left.end(), [list](const std::pair<uint8_t*, uint8_t*>& x) { return x.first == list; }), s_left.end()); LeaveCriticalSection(&s_leftCs);
 }
 
+void BugsInstall();
 void FixesInstall() {
+    BugsInstall();
     static const uint8_t kSun[6] = {0xd9, 0x05, 0x0c, 0xe1, 0xf5, 0x00}; s_sunY = At<float>(0xf5e10c);
     if (!memcmp((void*)0x580876, kSun, 6)) { const uint32_t to = (uint32_t)(uintptr_t)&s_sunY; s_sun = WriteMem((void*)0x580878, &to, 4); }
     if (!s_sun) Log("The sunlight is left alone");
@@ -463,6 +479,7 @@ void FixesInstall() {
     if (g_cfg.fixData) GameCodeHook((void*)0x4dec50, (void*)&Hk_Expired, (void**)&o_Expired, "places made anew");
     if (g_cfg.fixCrashes) { InitializeCriticalSection(&s_leftCs); GameCodeHook((void*)0x573170, (void*)&Hk_InWater, (void**)&o_InWater, "who is in the water"); GameCodeHook((void*)0x90bf00, (void*)&Hk_BodyEnds, (void**)&o_BodyEnds, "the end of a body"); GameCodeHook((void*)0x900710, (void*)&Hk_MainEnds, (void**)&o_MainEnds, "the end of a main body"); GameCodeHook((void*)0x573a40, (void*)&Hk_WaterEnds, (void**)&o_WaterEnds, "the end of a water"); }
     if (g_cfg.fixCrashes) GameCodeHook((void*)0xaab350, (void*)&Hk_Part, (void**)&o_Part, "the search for parts");
+    if (g_cfg.fixCrashes) GameCodeHook((void*)0x691300, (void*)&Hk_NoTarget, (void**)&o_NoTarget, "V.A.T.S. without a target");
     if (g_cfg.fixCrashes) { GameCodeHook((void*)0x4de880, (void*)&Hk_LeaveCell, (void**)&o_LeaveCell, "things that leave a place"); GameCodeHook((void*)0x45c7f0, (void*)&Hk_StopAll, (void**)&o_StopAll, "stopping movements"); GameCodeHook((void*)0x6fe810, (void*)&Hk_Talks, (void**)&o_Talks, "conversations"); GameCodeHook((void*)0x6fecd0, (void*)&Hk_TalksToo, (void**)&o_TalksToo, "conversations"); GameCodeHook((void*)0x765e40, (void*)&Hk_TalkState, (void**)&o_TalkState, "conversations"); GameCodeHook((void*)0x6f99e0, (void*)&Hk_LastWord, (void**)&o_LastWord, "conversations"); GameCodeHook((void*)0x8ed680, (void*)&Hk_MoveStill, (void**)&o_MoveStill, "moving without a body"); GameCodeHook((void*)0x69ff10, (void*)&Hk_DrawAim, (void**)&o_DrawAim, "aiming in V.A.T.S."); GameCodeHook((void*)0x7d0570, (void*)&Hk_LoseAim, (void**)&o_LoseAim, "aiming in V.A.T.S."); WriteCall(0x7675d3, 0x825200, (void*)&FindInBody, "the end of a voice"); GameCodeHook((void*)0x64bfb0, (void*)&Hk_LineAgain, (void**)&o_LineAgain, "the line about what you look at, while loading"); WriteCall(0x6cea3e, 0x455190, (void*)&FormToSave, "what is saved"); for (uint32_t at : { 0x6d37d4u, 0x6d3832u, 0x6d391bu }) WriteCall(at, 0x4e8880, (void*)&WorldToSave, "the place in a saved game"); WriteCall(0x5125cb, 0x4e9a10, (void*)&NameOf, "names in the console"); WriteCall(0x5125e4, 0x4e9a10, (void*)&NameOf, "names in the console"); DialogWindow(); }
     if (g_cfg.fixCrashes) GameCodeHook((void*)0x6fb550, (void*)&Hk_Level, (void**)&o_Level, "who is near");
     if (g_cfg.fixZip && GameCodeHook((void*)0xb9bd50, (void*)&Hk_InfInit, (void**)&o_InfInit, "decompression") && GameCodeHook((void*)0xb9d230, (void*)&Hk_InfEnd, (void**)&o_InfEnd, "decompression"))

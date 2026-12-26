@@ -29,9 +29,10 @@ bool WriteCall(uint32_t at, uint32_t expect, void* to, const char* what) {
 }
 
 // ------------------------------------------------------------------ frame rate
+volatile bool g_screenChanged = true;     // (window.cpp: Windows says that the screen's mode has changed)
 int AutoFps() {
     static int desktopHz = 0;
-    if (!desktopHz) { DEVMODEW dm = {}; dm.dmSize = sizeof(dm); EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &dm); desktopHz = dm.dmDisplayFrequency; if (desktopHz < 30) desktopHz = 60; }
+    if (g_screenChanged) { g_screenChanged = false; const int was = desktopHz; DEVMODEW dm = {}; dm.dmSize = sizeof(dm); EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &dm); desktopHz = dm.dmDisplayFrequency; if (desktopHz < 30) desktopHz = 60; if (desktopHz != was) Log("Screen: %d Hz", desktopHz); }
     return desktopHz;
 }
 int TargetFps() { return g_cfg.fpsCap > 0 ? g_cfg.fpsCap : AutoFps(); }
@@ -54,9 +55,13 @@ void FixesFrame();
 void PatchesFrame() {
     FixesFrame();
     LARGE_INTEGER now; QueryPerformanceCounter(&now);
-    static int fast = 0;                   // VSync does not hold back a window nobody sees: the limiter helps out then
-    if (s_lastPresent && (now.QuadPart - s_lastPresent) * TargetFps() * 10 < s_qpf.QuadPart * 6) fast = std::min(fast + 1, 60); else fast = std::max(fast - 4, 0);
-    if (!(g_cfg.vsync && TargetFps() >= AutoFps()) || fast > 30) { PerfScope pp(PF_PACE); PaceFrame(); }
+    // VSync does not hold back a window nobody sees, and a screen that Windows runs at two rates in turns (120 and 240 Hz) takes the
+    // pictures two at a time: 240 a second, 1 and 7 ms apart, of which 120 are shown. The limiter helps out when the last 64 frames
+    // came faster than they should.
+    static int64_t since = 0, lastAt = 0; static int frames = 0, fast = 0; const int64_t each = s_qpf.QuadPart / TargetFps();
+    if (!lastAt || now.QuadPart - lastAt > 4 * each) { since = now.QuadPart; frames = 0; } lastAt = now.QuadPart;
+    if (++frames > 64) { const int64_t took = now.QuadPart - since; if (took * 100 < 64 * each * 90) fast = 8; else if (fast) --fast; since = now.QuadPart; frames = 1; }
+    if (!(g_cfg.vsync && TargetFps() >= AutoFps()) || fast) { PerfScope pp(PF_PACE); PaceFrame(); }
     QueryPerformanceCounter(&now); s_lastPresent = now.QuadPart;
 }
 void PresentReturned() {}
@@ -67,6 +72,30 @@ void PresentReturned() {}
 // Physics: Havok does round(time / fMaxTime) steps, 1 to 3, and none in frames shorter than 1/120 s, where it saves the time
 // for the next: above 120 FPS things moved in every other frame. fMaxTime follows the frame time (1/60 s at most) and the
 // 1/120 becomes 1/2000, so each frame is one step of its own length.
+// The steps have to be of one length: bodies hang together by joints, and Havok puts each joint right by its error over the
+// step's length. With V-Sync the frames are shown evenly but begin unevenly (2 and 14 ms in turns, not 8 and 8), and with steps
+// like that the bodies of the dead got more speed with every step and flew about the room for good. So the game is given the
+// mean of the last 16 frames. Nothing is lost by it: each frame's time comes in 16 parts. One long frame (something was loaded)
+// is not spread, it is given at once.
+bool g_dbgRough = false; float g_steps[3][256]; volatile LONG g_stepAt = 0;       // (tests: measured, given, the physics' steps)
+struct Even {
+    enum { N = 16 }; float was[N]; int n, at, longs; float sum;
+    float operator()(float dt) {
+        if (g_dbgRough) { n = 0; sum = 0.f; return dt; }
+        if (n == N) {
+            const float mean = sum / N;
+            if (!(dt > 2.5f * mean && dt > mean + 0.012f)) longs = 0;
+            else if (++longs > 2) { n = longs = 0; sum = 0.f; return dt; }        // (not one: the frames are longer from here on)
+            else { const float extra = dt - mean; sum += mean - was[at]; was[at] = mean; at = (at + 1) % N; return mean + extra; }
+            sum += dt - was[at]; was[at] = dt; at = (at + 1) % N;
+            if (!at) { sum = 0.f; for (float x : was) sum += x; }
+            return sum / N;
+        }
+        if (n == 0) at = 0;
+        was[n] = dt; sum += dt; ++n; return dt;
+    }
+};
+static Even s_even = {};
 struct BSTimer { uint8_t off, pad[3]; float clamp, rest, delta; uint32_t last, first; uint8_t slow, same; };
 typedef void (__fastcall* TimerUpdate_t)(BSTimer* t, void*, uint32_t now);
 static void __fastcall Hk_TimerUpdate(BSTimer* t, void* e, uint32_t ms) {
@@ -74,6 +103,7 @@ static void __fastcall Hk_TimerUpdate(BSTimer* t, void* e, uint32_t ms) {
     float dt = s_lastTick ? (float)((double)(now.QuadPart - s_lastTick) / (double)s_qpf.QuadPart) : 1.f / 60.f;
     s_lastTick = now.QuadPart;
     dt = std::max(0.0005f, std::min(dt, 0.1f));
+    const int si = g_stepAt % 256; g_steps[0][si] = dt; dt = s_even(dt);
     // Frames shown at a steady rate are measured a few tenths of a millisecond apart from each other; the game is given the
     // frame period instead, with the difference paid back by at most 1% a frame.
     float period = 1.f / (float)TargetFps();
@@ -89,11 +119,13 @@ static void __fastcall Hk_TimerUpdate(BSTimer* t, void* e, uint32_t ms) {
     // steps of 2.5 units in the light's direction, so shadows came off what casts them and spots appeared on lit walls.
     // They get the 32-bit kind GeForce cards have. The map is made with the first world, after this.
     static bool map32 = false; if (!map32) { map32 = true; if (At<uint32_t>(0x1067bac) == 0x15) { At<uint32_t>(0x1067bac) = 0x72; Log("Shadow map: 32-bit distances"); } }
-    g_dt = dt;
+    g_dt = dt; g_steps[1][si] = dt; g_stepAt = g_stepAt + 1;
     cfg::fMaxTime = std::min(dt, 1.f / 60.f);
     t->clamp = dt * 1000.f;
     ((TimerUpdate_t)0x86c280)(t, e, ms);
-    { void NativeMenuFrame(); NativeMenuFrame(); }
+    { void NativeMenuFrame(), UpdateFrame(); NativeMenuFrame(); UpdateFrame(); }
+    { static bool room = false; if (!room) { room = true; ULONG spare = 0x10000; SetThreadStackGuarantee(&spare); } }      // when the stack is used up, there is still room to write down where
+    { void GrassFrame(bool); bool PlayInWorld(); GrassFrame(PlayInWorld()); }
     { void MistTick(), MenuLines(); MistTick(); MenuLines(); } PlayFrame(dt); SavesTick(false); InterlockedIncrement(&g_mainTurns);
     if (g_cfg.dbgRemote) { void RemoteGameTick(); RemoteGameTick(); }
 }
@@ -101,7 +133,7 @@ static void __fastcall Hk_TimerUpdate(BSTimer* t, void* e, uint32_t ms) {
 // screen's does it on the AI thread, which the main thread waits for at the end of a frame. That kept the game under about
 // 170 FPS with a third of the main thread's time spent waiting. They get the real time since their last update instead.
 static TimerUpdate_t o_TimerUpdate;
-static struct { BSTimer* volatile t; int64_t last; } s_timers[32];
+static struct { BSTimer* volatile t; int64_t last; Even even; } s_timers[32];
 static void __fastcall Hk_AnyTimer(BSTimer* t, void* e, uint32_t ms) {
     if (t->off || t->clamp != 0.f) { o_TimerUpdate(t, e, ms); return; }
     LARGE_INTEGER now; QueryPerformanceCounter(&now);
@@ -110,7 +142,7 @@ static void __fastcall Hk_AnyTimer(BSTimer* t, void* e, uint32_t ms) {
         const double dt = s.last ? (double)(now.QuadPart - s.last) / (double)s_qpf.QuadPart : 0.01;
         s.last = now.QuadPart;
         t->last = ms - t->first; t->same = 0;
-        t->delta = (float)std::max(0.0, std::min(dt, 0.166));
+        t->delta = s.even((float)std::max(0.0, std::min(dt, 0.166)));
         return;
     }
     o_TimerUpdate(t, e, ms);
@@ -306,7 +338,7 @@ static uint32_t __cdecl Hk_LauncherCheck() {
     if (char v[8]; g_cfg.dbgRemote && GetEnvironmentVariableA("F3R_SCREEN", v, 8)) At<int>(0x106f8b4) = atoi(v);     // (tests)
     if (int& screen = At<int>(0x106f8b4)) { Log("Screen %d of an older setup: the main one instead", screen); screen = 0; }
     EngineApply(true);
-    HooksTogether(true); EngineInstall(); HooksTogether(false);
+    HooksTogether(true); EngineInstall(); HooksTogether(false); { void UpdateStart(); UpdateStart(); }
     LoadingPicture();
     return 0;
 }
@@ -420,7 +452,7 @@ static void __fastcall Hk_ReflectA(void* w, void*, void* cam) { if (!WaterHidden
 static void __fastcall Hk_ReflectB(void* w, void*, void* cam) { if (!WaterHidden()) ((void (__thiscall*)(void*, void*))0x497d30)(w, cam); }
 bool WaterCopyHidden();
 static void __fastcall Hk_WaterCopy(void* fx, void*, uint32_t what, void* r, void* from, void* to, uint32_t a, uint32_t b) { if (!WaterCopyHidden()) ((void (__thiscall*)(void*, uint32_t, void*, void*, void*, uint32_t, uint32_t))0xb1d860)(fx, what, r, from, to, a, b); }
-void DiagInstall(); void ClockInstall(); void LoopsInstall(); void PipArtInstall(); void GrassArtInstall(); void WindowInstall(); void InputInstall(); void SoundInstall(); void AuditInstall(); void BlurInstall(); void FixesInstall(); void FixesFrame(); void FixHandLights(); void RecordsInstall();
+void DiagInstall(); void ClockInstall(); void LoopsInstall(); void PipArtInstall(); void GrassArtInstall(); void GrassInstall(); void WindowInstall(); void InputInstall(); void SoundInstall(); void AuditInstall(); void BlurInstall(); void FixesInstall(); void FixesFrame(); void FixHandLights(); void RecordsInstall();
 static DWORD s_early = 0;
 void EngineEarly() { s_early = WriteCall(0x6ee5ba, 0x48fee0, (void*)&Hk_LauncherCheck, "Start-up"); }
 void EngineInstall() {
@@ -452,7 +484,7 @@ void EngineInstall() {
     GameCodeHook((void*)0x6ecba0, (void*)&Hk_World, (void**)&o_World, "the world's picture");
     if (g_cfg.fixCrashes) WriteCall(0x6eed57, 0x61aef0, (void*)&Hk_Quit, "Quitting");
     WriteCall(0x6ed87f, 0x6192a0, (void*)&Hk_Interface, "Before the HUD");
-    DiagInstall(); WindowInstall(); InputInstall(); SoundInstall(); BlurInstall(); FixesInstall(); RecordsInstall(); AuditInstall(); NativeMenuInstall(); SavesInstall(); HandsInstall(); PlayInstall(); TurnsInstall(); ClockInstall(); if (g_cfg.steadyTime) LoopsInstall(); PipArtInstall(); GrassArtInstall();
+    DiagInstall(); WindowInstall(); InputInstall(); SoundInstall(); BlurInstall(); FixesInstall(); RecordsInstall(); AuditInstall(); NativeMenuInstall(); SavesInstall(); HandsInstall(); PlayInstall(); TurnsInstall(); ClockInstall(); if (g_cfg.steadyTime) LoopsInstall(); PipArtInstall(); GrassArtInstall(); GrassInstall();
 }
 // A line for the game's console (debug remote), run as the console itself does (0x62C78A), on the game's thread.
 bool ConsoleRun(const char* line) {

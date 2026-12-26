@@ -105,6 +105,7 @@ static void Build() {
       OnOff("Loot List", PG_PLAY, I(lootList)); Add("Photo Mode", PG_PLAY, I(photoKey), false, k, n); Add("Last Weapon", PG_PLAY, I(weaponKey), false, k, n);
       Add("Timed Autosave", PG_PLAY, I(autosave), false, {0, 5, 10, 15, 20, 30}, {"Off", "5 min", "10 min", "15 min", "20 min", "30 min"});
       Add("Third Person View", PG_PLAY, I(shoulder), false, {0, 1, 2, 3}, {"Original", "Centered", "Right", "Left"}); OnOff("Hit Marker", PG_PLAY, I(hitMarker)); }
+    OnOff("Update Check", PG_PLAY, I(updateCheck));
     // Controller
     Add("Button Pictures", PG_PAD, I(padStyle), false, {0, 1, 2, 3}, {"Automatic", "Xbox", "PlayStation", "Nintendo"});
     OnOff("Follow Last Used", PG_PAD, I(padAuto));
@@ -295,6 +296,9 @@ static void PipBoyPages() {
     for (uint32_t make : {0x619a90u, 0x619a60u, 0x619a20u, 0x619980u}) { void* t = ((void* (__cdecl*)())(uintptr_t)make)(); if (t) ((void (__fastcall*)(void*, void*, int, float, int))0xbee190)(t, nullptr, 0xfa3, 0.f, 1); }
     Log("The Pip-Boy's pages are made again for the %s", pad ? "controller" : "keyboard");
 }
+static int s_calm = 0;
+// the main menu is there and waits, and no question is open
+bool UpdateMenuFree() { return s_calm > 30 && Menu() && !InGameNow() && !((bool (__cdecl*)(int, int))0x61ac60)(0x3e9, 0); }
 // Esc goes back in the main menu's Settings too (the game only takes a click on "Back" there).
 void NativeMenuFrame() {
     static bool was = false; extern volatile bool g_escHeld; const bool now = g_escHeld;
@@ -304,7 +308,7 @@ void NativeMenuFrame() {
     if (g_cfg.fixCrashes) PipBoyPages();
     // the title cards before the main menu: on to the last one, as a key press does
     static int cards = 0; uint8_t* load = At<uint8_t*>(0x10769ac);
-    static int calm = 0; calm = Menu() && !InGameNow() && (!load || !At<uint8_t>(0xf6ae1c)) ? calm + 1 : 0;       // the main menu is there and waits
+    int& calm = s_calm; calm = Menu() && !InGameNow() && (!load || !At<uint8_t>(0xf6ae1c)) ? calm + 1 : 0;       // the main menu is there and waits
     LoadAfterRestart(calm > 30);
     if ((g_cfg.skipIntro || s_quick) && cards < 40 && At<uint8_t>(0xf6ae1c) && load && Menu() && ++cards % 4 == 0) ((void (__fastcall*)(void*))0x658af0)(load);
 }

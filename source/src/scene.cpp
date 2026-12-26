@@ -72,11 +72,16 @@ float3 Far(float2 px, float2 o, float lod) {          // the place o half-size p
     return float3(((q * 2.0 + 0.5) * cP.xy * float2(2, -2) + float2(-1, 1)) * cQ.xy * z, z);
 }
 #ifdef SUN
+sampler2D s2 : register(s2);     // the scene; its fourth channel is 0 where people and animals are
+float4 cN : register(c7);        // are they marked?
 float4 cL : register(c5);        // towards the sun, as the camera sees it; the sun's light against the light from everywhere
 float4 cM : register(c6);        // how far a shadow reaches: near by, more for each unit away; steps in the noise; 1 / strength
 // What stands between a point and the sun near by: a few steps from the point towards the sun, each compared with the distance
 // the picture has there. A shadow leaves the light from everywhere, so it is as dark as the weather makes it.
+// People and animals throw them, but get none: the way a surface faces is only known triangle by triangle here, and on a neck or an arm
+// that made dark corners which jumped with every step. The game's own shading and shadows do them.
 float Sunlit(float2 px, float3 c, float3 n) {
+    if (cN.x > 0 && tex2Dlod(s2, float4((px * 2.0 + 0.5) * cP.xy, 0, 0)).a < 0.5) return 1;
     float nl = dot(n, cL.xyz); if (nl < 0.03 || cL.w <= 0) return 1;            // turned away: it has no sunlight to lose
     float len = cM.x + c.z * cM.y, k = frac(52.9829189 * frac(dot(px + 11.0 + cR.z * 2.083, float2(0.06711056, 0.00583715)))), hit = 0;
     float3 o = c + n * (0.25 + c.z * 0.0016), dir = cL.xyz * len;
@@ -238,7 +243,9 @@ void SceneDepthMade(IDirect3DTexture9* t, UINT w, UINT h) { s_depth = t; s_tw = 
 IDirect3DTexture9* SceneDepthTexture() { return s_depth; }
 void SceneFog(const float* f) { memcpy(s_fog, f, 16); }
 bool SceneJitterNow(float* jx, float* jy) { *jx = s_jx; *jy = s_jy; return s_jx != 0.f || s_jy != 0.f; }
+static void PeopleLost(); void ScenePlain(IDirect3DSurface9* s);
 void SceneLost() {
+    PeopleLost(); ScenePlain(nullptr);
     IDirect3DTexture9** t[] = {&s_world, &s_all, &s_ao[0], &s_ao[1], &s_aoZ, &s_ray[0], &s_ray[1], &s_msDepth};
     for (auto p : t) if (*p) { (*p)->Release(); *p = nullptr; }
     if (s_state) { s_state->Release(); s_state = nullptr; }
@@ -315,6 +322,8 @@ static bool SceneMsaaDepth(IDirect3DDevice9* d, bool resolve) {
     bool ok = true;
     if (resolve) {
         IDirect3DSurface9* ds = nullptr; D3DSURFACE_DESC sd = {}; d->GetDepthStencilSurface(&ds); ok = ds && SUCCEEDED(ds->GetDesc(&sd)) && sd.MultiSampleType != D3DMULTISAMPLE_NONE && (int)sd.Width == g_bbW && (int)sd.Height == g_bbH;
+        static int said = 0; if (!ok && said < 3) { ++said; IDirect3DSurface9* rt = nullptr; D3DSURFACE_DESC rd = {}; d->GetRenderTarget(0, &rt); if (rt) { rt->GetDesc(&rd); rt->Release(); }
+            Log("MSAA: no depth to read: %ux%u, %d samples, picture %ux%u, %d samples, stage %d", sd.Width, sd.Height, (int)sd.MultiSampleType, rd.Width, rd.Height, (int)rd.MultiSampleType, (int)g_stage); }
         if (ds) ds->Release();
         if (ok && s_state) {
             s_state->Capture();
@@ -370,7 +379,8 @@ static bool Sun(float* dir) {                                      // the direct
 }
 // For the contact shadows: towards the sun as the camera sees it, and the sun's light against the light from everywhere (the
 // sky's two colours, as the weather and the hour make them). Nothing indoors and at night.
-static float s_sunC[2][4]; float g_sunLight[3] = {};
+extern bool g_dbgOldFixes;
+static float s_sunC[2][4]; float g_sunLight[3] = {}; static bool s_sunThen = false;      // contact shadows a frame ago
 static bool SunNow() {
     float s[3]; uint8_t* sky = *(uint8_t**)0x107a0d8; if (!sky || !(sky = *(uint8_t**)(sky + 0x68)) || *(int*)(sky + 0xf8) != 3 || !Sun(s) || s[2] < 0.03f) return false;
     const float *a = (const float*)(sky + 0x60), *b = (const float*)(sky + 0x6c); auto lum = [](const float* c) { return 0.3f * c[0] + 0.59f * c[1] + 0.11f * c[2]; };
@@ -381,6 +391,20 @@ static bool SunNow() {
     const float o[2][4] = {{c[0] / l, c[1] / l, c[2] / l, k}, {g_cfg.contact > 1 ? 110.f : 45.f, g_cfg.contact > 1 ? 0.09f : 0.045f, 0, 1.f / std::max(0.05f, str)}};
     memcpy(s_sunC, o, sizeof o); return true;
 }
+// Where people and animals are in the picture: the game never writes or reads the scene's fourth channel. It is cleared to 1, and shaders.cpp has them write 0 there.
+// (The stencil would do as well, but a Radeon of the 9000 series is slower for the rest of the picture once it was written to: 0.85 ms at 4K.)
+static IDirect3DTexture9* s_people = nullptr; static IDirect3DDevice9* s_peopleDev = nullptr;
+static void PeopleLost() { if (s_people) s_people->Release(); s_people = nullptr; }
+bool ScenePeopleWanted() { return g_cfg.contact && s_sunThen && !g_dbgOldFixes; }
+static IDirect3DTexture9* People(IDirect3DDevice9* d, Pass2D& p) {      // released by who asks
+    if (s_peopleDev != d) { s_peopleDev = d; s_people = nullptr; }
+    if (!ScenePeopleWanted() || !p.rt) return nullptr;
+    IDirect3DTexture9* t = nullptr; if (SUCCEEDED(p.rt->GetContainer(IID_IDirect3DTexture9, (void**)&t)) && t) return t;
+    D3DSURFACE_DESC sd = {}; p.rt->GetDesc(&sd); IDirect3DSurface9* to = nullptr;      // MSAA: an ordinary picture of it
+    if (sd.Width != s_dw || sd.Height != s_dh || !Tex(d, s_dw, s_dh, sd.Format, &s_people) || FAILED(s_people->GetSurfaceLevel(0, &to))) return nullptr;
+    const bool ok = SUCCEEDED(d->StretchRect(p.rt, nullptr, to, nullptr, D3DTEXF_NONE)); to->Release(); if (!ok) return nullptr;
+    s_people->AddRef(); return s_people;
+}
 static bool s_aoLate = false; static float s_aoC[5][4];
 static void Occlusion(IDirect3DDevice9* d, Pass2D& p, bool late) {
     const float zn = s_frus[4], zf = s_frus[5], w = (float)s_dw, h = (float)s_dh, hw = (float)((s_dw + 1) / 2), hh = (float)((s_dh + 1) / 2);
@@ -388,14 +412,22 @@ static void Occlusion(IDirect3DDevice9* d, Pass2D& p, bool late) {
     const float hx = (s_frus[1] - s_frus[0]) * 0.5f, hy = (s_frus[2] - s_frus[3]) * 0.5f;
     float c[4][4] = {{1 / w, 1 / h, hw, hh}, {hx, hy, zn * zf, zf}, {zf - zn, 85.f, Temporal() && g_aoTune[2] > 0.f ? (float)(s_frame % 16) : 0.f, h * 0.5f / hy}, {h * 0.12f, 1.8f, g_aoTune2, 0}};
     d->SetPixelShaderConstantF(0, c[0], 4);
+    const bool sun = g_cfg.contact && SunNow(); IDirect3DTexture9* people = sun ? People(d, p) : nullptr; s_sunThen = sun;
     p.Draw(s_aoZ, s_psAoZ, s_depth, nullptr);
     d->SetTexture(0, nullptr);
     IDirect3DSurface9* z[4] = {}; for (int i = 0; i < 4; ++i) s_aoZ->GetSurfaceLevel(i, &z[i]);
     for (int i = 0; i < 3; ++i) if (z[i] && z[i + 1]) d->StretchRect(z[i], nullptr, z[i + 1], nullptr, D3DTEXF_POINT);
     for (auto s : z) if (s) s->Release();
     d->SetSamplerState(1, D3DSAMP_MIPFILTER, D3DTEXF_POINT); d->SetSamplerState(1, D3DSAMP_MAXMIPLEVEL, 0);
-    if (g_cfg.contact) { if (!SunNow()) memset(s_sunC, 0, sizeof s_sunC); d->SetPixelShaderConstantF(5, s_sunC[0], 2); }
+    if (g_cfg.contact) {
+        if (!sun) memset(s_sunC, 0, sizeof s_sunC); d->SetPixelShaderConstantF(5, s_sunC[0], 2);
+        for (auto f : {D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER}) d->SetSamplerState(2, f, D3DTEXF_POINT);
+        d->SetSamplerState(2, D3DSAMP_MIPFILTER, D3DTEXF_NONE); d->SetSamplerState(2, D3DSAMP_SRGBTEXTURE, 0); d->SetSamplerState(2, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP); d->SetSamplerState(2, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+        const float marked[4] = {people ? 1.f : 0.f, 0, 0, 0}; d->SetPixelShaderConstantF(7, marked, 1); d->SetTexture(2, people);
+    }
     p.Draw(s_ao[0], s_psAo[AoKind()][g_cfg.contact != 0], s_depth, s_aoZ);
+    if (g_cfg.contact) d->SetTexture(2, nullptr);
+    if (people) people->Release();
     d->SetSamplerState(1, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
     GpuProfLabel(d, "ambient occlusion: smoothing");
     float b[4] = {1 / hw, 0, g_aoTune[0], g_aoTune[3]}; d->SetPixelShaderConstantF(0, b, 1);
@@ -459,17 +491,23 @@ void SceneAoUnbind(IDirect3DDevice9* d) {
     g_modDraw = was;
 }
 // The world is complete: its depth is kept, and the ambient occlusion goes on.
-static void WorldDone(IDirect3DDevice9* d, bool stays) {         // stays: the world's depth is still there when the last shader runs
+// With MSAA the game makes an ordinary picture of the scene's before its bloom, and goes on with that. In first person the occlusion was on by then (the
+// hands come after it), but in third person it went onto the picture nobody looked at any more.
+static IDirect3DSurface9* s_plain = nullptr;
+void ScenePlain(IDirect3DSurface9* s) { if (s) s->AddRef(); if (s_plain) s_plain->Release(); s_plain = s; }
+static void WorldDone(IDirect3DDevice9* d, bool stays, bool bloom = false) {         // stays: the world's depth is still there when the last shader runs
     if (s_worldDone) return;
     s_worldDone = true;
     if (MsaaNow() && ((!AoOn() && !g_cfg.sunbeams) || !SceneMsaaDepth(d, false) || !Ready(d) || !SceneMsaaDepth(d, true))) return;
     if (!Ready(d) || (!Temporal() && !AoOn() && !g_cfg.sunbeams)) return;
     GpuProfLabel(d, "depth copy");
     Pass2D p(d);
+    IDirect3DSurface9* const real = p.rt; if (bloom && MsaaNow() && s_plain && !g_dbgOldFixes) p.rt = s_plain;
     if (Temporal() && !TaaOn()) { p.Draw(s_world, s_psCopy, s_depth, nullptr); s_worldKept = true; }
     if (g_cfg.sunbeams && g_mainRt) Rays(d, p);
     GpuProfLabel(d, "ambient occlusion");
     if ((g_cfg.ao || (g_cfg.contact && SunNow())) && g_mainRt) Occlusion(d, p, stays && g_usingDxvk && TaaOn() && !g_aoShow && ShadersLastAo());                 // (with no hands drawn, the scene picture is done with by now)
+    p.rt = real;
 }
 static void SceneMotionNow(IDirect3DDevice9* d) {
     if (!MotionWaits() || !Ready(d)) return;
@@ -487,7 +525,7 @@ bool SceneClear(IDirect3DDevice9* d, DWORD flags) {
     return g_handsNear;
 }
 // The game goes on to its bloom. With no hands drawn (third person, the free camera) the world is complete only now.
-void SceneBloom(IDirect3DDevice9* d) { if (g_stage == ST_WORLD && g_mainRt) { WorldDone(d, true); GpuProfLabel(d, "the game's hands and effects"); } }
+void SceneBloom(IDirect3DDevice9* d) { if (g_stage == ST_WORLD && g_mainRt) { WorldDone(d, true, true); GpuProfLabel(d, "the game's hands and effects"); } }
 // A camera for the scene picture (the world's, or the hands').
 void SceneCamera(IDirect3DDevice9* d, uint8_t* r, const float* pos, const float* fr, float jx, float jy) {
     (void)d;
@@ -516,4 +554,4 @@ void SceneFinish(IDirect3DDevice9* d) {
     g_stage = ST_DONE;
 }
 volatile int g_worldRun = 0;                                     // frames in a row with the world drawn (debug remote)
-void ScenePresent() { g_worldRun = g_cam.ok && !MenuModeNow() ? g_worldRun + 1 : 0; g_stage = ST_NONE; g_cam.ok = g_handsNear = s_aoLate = false; s_worldKept = s_worldDone = false; s_jx = s_jy = 0; ++s_frame; }
+void ScenePresent() { ScenePlain(nullptr); g_worldRun = g_cam.ok && !MenuModeNow() ? g_worldRun + 1 : 0; g_stage = ST_NONE; g_cam.ok = g_handsNear = s_aoLate = false; s_worldKept = s_worldDone = false; s_jx = s_jy = 0; ++s_frame; }

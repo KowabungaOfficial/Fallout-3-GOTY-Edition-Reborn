@@ -55,7 +55,8 @@ static BOOL WINAPI Hk_SetWindowPos(HWND hw, HWND after, int x, int y, int w, int
 }
 // Alt is a key of the game (sprint): with W it made Windows beep, with the space bar it opened the window's menu, and the game stood still.
 static LRESULT (CALLBACK* o_WndProc)(HWND, UINT, WPARAM, LPARAM);
-static LRESULT CALLBACK Hk_WndProc(HWND w, UINT m, WPARAM a, LPARAM b) { if (m == WM_SYSCOMMAND && (a & 0xfff0) == SC_KEYMENU) return 0; return o_WndProc(w, m, a, b); }
+static LRESULT CALLBACK Hk_WndProc(HWND w, UINT m, WPARAM a, LPARAM b) { if (m == WM_DISPLAYCHANGE) { extern volatile bool g_screenChanged; g_screenChanged = true; }
+    if (m == WM_SYSCOMMAND && (a & 0xfff0) == SC_KEYMENU) return 0; return o_WndProc(w, m, a, b); }
 void WindowInstall() {
     GameCodeHook((void*)0x6e5130, (void*)&Hk_WndProc, (void**)&o_WndProc, "the window's messages");
     ApiHook(L"user32.dll", "CreateWindowExA", (void*)&Hk_CreateWindowExA, (void**)&o_CreateWindowExA);

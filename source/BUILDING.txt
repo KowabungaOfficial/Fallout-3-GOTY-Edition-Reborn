@@ -109,6 +109,35 @@ records.cpp     mistakes in the game's data. 0x447470 reads the head of every
                 the changed bytes in fixes.bin. The engine's own error log
                 (0x887DA0, emptied in the release version) is written to
                 game.txt with dbgRemote=1.
+bugs.cpp        mistakes of the engine that were found in the mod's sister for
+                Fallout: New Vegas and looked up here. The comment above each
+                in the file says what goes wrong.
+  Land          0x4C1B10 waits for a cell's task while its state is 3 "or 5";
+                5 is "done", which only the waiting thread puts away. It is 4
+                now.
+  Owners        a loaded piece's owner (+0x1C, +0x24) is taken by 0xAA5240 and
+                0xAA5A60 under one lock, so only one lets go of him.
+  To be deleted the lists of 0x6E32A0 to 0x6E3CE0 count in 16 bits. 0x6E3640
+                runs on for as long as they are long; at 65,000 the flag
+                0xF6DAD0 has what comes deleted at once.
+  Textures      0x424E10 locks the list (0x108F080) like the others; 0x828DD0
+                leaves one line for a file.
+  Waiting       models and skins that go are taken out of the list the
+                graphics card is filled from (renderer +0x610).
+  Pairs         0x98DF40 unlocks the group it locked, not the one it reads
+                again after the game was told.
+  Own memory    0x6E227A: 255 MB instead of 200; 0x6E2080 clears the textures
+                once in 3 seconds while there is room.
+  Talks         0x6F8060 (partners who are gone), 0x791CA0 and 0x63F060 (the
+                one in the window).
+  Not there     0x568600, 0x569BF0, 0x8DF59D (no world), 0x6C5C5F, 0x6C56A0
+                (landing, steps), 0x70C11F (no owner), 0x49CEA0, 0x49CFB0 (no
+                body), 0x50FAF0, 0x513570, 0x514740 (no process).
+  Playing       0x729C90 (creatures' resistance), 0x7BF264 (destroyed and
+                alive), 0x71E44B (V.A.T.S. and explosions without damage).
+  Shadows       0x6E9036, 0xB1F4DC, 0xB205C2, 0xB2086A, 0x6E91F8: how large,
+                where, how far.
+  Hands' camera its place comes from the skeleton at zero after 0x6E68B4.
 fixes.cpp       bugs of the engine itself, and the things of the add-ons that
                 belong in lists of the main game: Fallout3.esm cannot name
                 them in its file, so they are added in memory.
@@ -202,6 +231,10 @@ mist.cpp        clouds of dust, mist and swamp gas are objects like others
 pipart.cpp      the shadows of the Pip-Boy's round buttons: three known
                 versions of pipboyarm01.dds are recognized while Direct3D
                 reads them, and painted over in memory.
+grass.cpp       0x4FDB90 goes over the grass around the player. What is out of
+                sight stays (0x4FD830), spots that stayed bare three times are
+                left alone, and while he walks new grass gets 2 ms a picture
+                (0x4FDA27).
 grassart.cpp    grass, leaves, twigs: while NiDX9SourceTextureData reads a
                 file (0x87BB80, which knows its name) the solidity (alpha) of
                 each point of the pictures the game cuts plants out of is
@@ -382,6 +415,16 @@ rescue.cpp      the Crash Guard, a handler that sees every exception first. A
                 division by zero is left out. The C library's own checks
                 (0xC01E67) and pure virtual calls (0xC001E0) end up here too.
                 More than 400 a second at one place are let through.
+uaf.cpp         a test: memory that is given back is filled and kept for a
+                while. Who writes into it is found.
+update.cpp      asks api.github.com for the newest release (or the page
+                releases/latest, when the first answers no), offers it in the
+                main menu with the game's own message box (0x619700), loads
+                the ZIP, compares it with the SHA-256 GitHub names, takes only
+                d3d9.dll and what is in Fallout3Reborn (no .ini) out of it,
+                and puts every file in place by renaming the old one to .old.
+                When one can not be replaced all are put back. The .old files
+                go at the next start.
 window.cpp      the window, the picture's shape in it, starting again, the
                 cursor kept on the game's screen. SC_KEYMENU (Alt) does not
                 reach Windows (0x6E5130 gets the window's messages).

@@ -205,9 +205,15 @@ static void ConsoleSay(const std::string& l) {      // what the console would sh
     static bool hooked = false; static void* o = nullptr; if (!hooked) { hooked = true; GameCodeHook((void*)0x6195d0, (void*)&Hk_Print, &o, "the console's text"); }
     uint8_t* tls = (*(uint8_t***)(__readfsdword(0x18) + 0x2c))[*(uint32_t*)0x1179af4]; const uint8_t was = tls[0x250]; s_heard.clear(); s_listen = true; tls[0x250] = 1; ConsoleRun(l.c_str()); tls[0x250] = was; s_listen = false;
 }
+static uint32_t s_markRef, s_markId;
 static std::string AskGame(const std::string& q) {
     if (q.compare(0, 4, "tell") == 0) { ConsoleSay(q.substr(5)); return "\n" + s_heard; }
     std::istringstream is(q); std::string c, a, b, d, e; is >> c >> a >> b >> d >> e; char t[200]; std::string r;
+    if (c == "mtell") {          // mtell <command>: the console's answer, with the marked person selected
+        uint8_t* ref = ((uint8_t* (__cdecl*)(uint32_t))0x455190)(s_markId); if (!ref) return "gone"; void **sel = (void**)(*(uint8_t**)0x1075b24 + 0xf0), *was = *sel; *sel = ref; ConsoleSay(q.substr(6)); *sel = was; return "\n" + s_heard; }
+    if (c == "mset") {           // mset <offset, hexadecimal> <value, hexadecimal> [mask]: a number in the marked person's memory
+        uint8_t* ref = ((uint8_t* (__cdecl*)(uint32_t))0x455190)(s_markId); if (!ref) return "gone"; uint32_t& v = *(uint32_t*)(ref + strtoul(a.c_str(), nullptr, 16)); const uint32_t was = v; if (!b.empty()) v |= strtoul(b.c_str(), nullptr, 16); snprintf(t, sizeof t, "%08X -> %08X", was, v); return t; }
+    if (c == "bugtest") { std::string BugTest(int); return BugTest(atoi(a.c_str())); }
     if (c == "nulltest") {       // the game's own code is given nothing to work with: rescue.cpp
         const int x = ((int (__thiscall*)(void*))0x4d3430)(nullptr); return "went on, answer " + std::to_string(x); }
     if (c == "howmany") {        // howmany <base form, 0: made while playing>: how many of these things are in the player's cell
@@ -339,7 +345,7 @@ static void Run(FILE* f, const std::string& line) {
         fprintf(f, ok ? "updated\n" : "update failed %lu\n", GetLastError());
         if (ok) { fflush(f); RestartGame(); }
     }
-    else if (c == "talk" || c == "ask" || c == "perk" || c == "tell" || c == "mclick" || c == "ropen" || c == "rclick" || c == "pdrop" || c == "ash" || c == "pick" || c == "howmany" || c == "nulltest") { s_answered = false; EnterCriticalSection(&s_cs); s_console.push_back("@" + line); LeaveCriticalSection(&s_cs); for (int i = 0; i < 300 && !s_answered; ++i) Sleep(10); fprintf(f, "  %s\n", s_answered ? s_answer.c_str() : "no answer"); }
+    else if (c == "talk" || c == "ask" || c == "perk" || c == "tell" || c == "mclick" || c == "ropen" || c == "rclick" || c == "pdrop" || c == "ash" || c == "pick" || c == "howmany" || c == "nulltest" || c == "mtell" || c == "mset" || c == "bugtest") { s_answered = false; EnterCriticalSection(&s_cs); s_console.push_back("@" + line); LeaveCriticalSection(&s_cs); for (int i = 0; i < 300 && !s_answered; ++i) Sleep(10); fprintf(f, "  %s\n", s_answered ? s_answer.c_str() : "no answer"); }
     else if (c == "restart") RestartGame();
     else if (c == "fixes") { void FixesReport(FILE*); FixesReport(f); }
     else if (c == "oldzlib") { extern int g_oldZlib; is >> g_oldZlib; }
@@ -364,12 +370,12 @@ static void Run(FILE* f, const std::string& line) {
         char b[80]; EnterCriticalSection(&s_cs); if (how == "reach") { snprintf(b, 80, "player.setpos x %.1f", gx); s_console.push_back(b); snprintf(b, 80, "player.setpos y %.1f", gy); s_console.push_back(b); } snprintf(b, 80, "player.setangle z %.1f", bz < 0 ? bz + 360 : bz); s_console.push_back(b); snprintf(b, 80, "player.setangle x %.1f", bx); s_console.push_back(b); LeaveCriticalSection(&s_cs); Sleep(300);
     }
     else if (c == "mark" || c == "follow") {     // mark: the person or creature nearest to the player; follow <ms>: where it goes, every second
-        static uint32_t ref, id; const uint8_t* p = *(uint8_t**)0x107a104; const float* at = (const float*)(p + 0x2c);
+        uint32_t &ref = s_markRef, &id = s_markId; const uint8_t* p = *(uint8_t**)0x107a104; const float* at = (const float*)(p + 0x2c);
         if (c == "mark") {
             const uint8_t* cell = *(uint8_t* const*)(p + 0x3c); struct Node { const uint8_t* ref; const Node* next; }; uint32_t v[2]; float best = 1e9f; ref = id = 0; int n = 0; if (!cell) return;
             for (const Node* o = (const Node*)(cell + 0xac); o && n < 20000 && ReadMem((uint32_t)(uintptr_t)o, v, 8); o = o->next, ++n) {
                 const uint8_t* r = o->ref; uint32_t base = 0, t = 0; float q[3]; if (!r || r == p || !ReadMem((uint32_t)(uintptr_t)r + 0x1c, &base, 4) || !base || !ReadMem(base + 4, &t, 1) || (t != 0x2a && t != 0x2b) || !ReadMem((uint32_t)(uintptr_t)r + 0x2c, q, 12)) continue;
-                const float d = sqrtf((q[0] - at[0]) * (q[0] - at[0]) + (q[1] - at[1]) * (q[1] - at[1])); if (d < best) { best = d; ref = (uint32_t)(uintptr_t)r; ReadMem(ref + 0xc, &id, 4); }
+                uint32_t fl = 0; if (!ReadMem((uint32_t)(uintptr_t)r + 8, &fl, 4) || (fl & 0x820)) continue; const float d = sqrtf((q[0] - at[0]) * (q[0] - at[0]) + (q[1] - at[1]) * (q[1] - at[1])); if (d < best) { best = d; ref = (uint32_t)(uintptr_t)r; ReadMem(ref + 0xc, &id, 4); }
             }
             fprintf(f, "%08x at %.0f\n", id, best);
         } else {
@@ -533,6 +539,7 @@ static void Run(FILE* f, const std::string& line) {
         std::string n; std::getline(is >> std::ws, n); char now[MAX_PATH * 2] = {}; SavePath("autosave", now); std::string p = now; const size_t k = p.rfind('\\');
         if (k != std::string::npos && n.find('\\') == std::string::npos && n.find("..") == std::string::npos) { p = p.substr(0, k + 1) + n; fprintf(f, "%s %s\n", DeleteFileA(p.c_str()) ? "deleted" : "not deleted", p.c_str()); }
     }
+    else if (c == "newer") { void UpdateTest(FILE*, const std::string&, const std::string&, const std::string&); std::string a, b, d; is >> a >> b >> d; UpdateTest(f, a, b, d); }      // newer check <repository> [version] | noapi <0/1> | zip <file> [look]
     else if (c == "saves") {     // the list of saved games
         char now[MAX_PATH * 2] = {}; SavePath("autosave", now); std::string p = now; p = p.substr(0, p.rfind('\\') + 1);
         WIN32_FIND_DATAA d; HANDLE h = FindFirstFileA((p + "*").c_str(), &d); if (h != INVALID_HANDLE_VALUE) { do if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) { SYSTEMTIME t; FileTimeToSystemTime(&d.ftLastWriteTime, &t); fprintf(f, "  %02d:%02d:%02d %8lu %s\n", t.wHour, t.wMinute, t.wSecond, d.nFileSizeLow, d.cFileName); } while (FindNextFileA(h, &d)); FindClose(h); }
@@ -557,6 +564,18 @@ static void Run(FILE* f, const std::string& line) {
     else if (c == "play") PlayReport(f);
     else if (c == "fonts") { extern bool g_fontShow; int on = 1; is >> on; g_fontShow = on != 0; void FontReport(FILE*); if (on) FontReport(f); }
     else if (c == "fuzz") { int n = 30; uint32_t seed = 1; std::string k = "pip"; is >> n >> seed >> k; Fuzz(f, n, seed, k); }
+    else if (c == "ring") { void UafCommand(FILE*, int, int); int n = -1, mb = 64; is >> n >> mb; UafCommand(f, n, mb); }      // ring <blocks> [MB]: memory that is given back is filled and kept for a while: who still uses it?
+    else if (c == "rough") { extern bool g_dbgRough; int v = 0; is >> v; g_dbgRough = v != 0; }
+    else if (c == "steps") {      // the last frames' times: measured, given to the game (ms), the physics' steps
+        extern float g_steps[3][256]; extern volatile LONG g_stepAt; float t[3][256]; const int at = g_stepAt; memcpy(t, g_steps, sizeof t);
+        double m[2] = {}, d[2] = {}; for (int k = 0; k < 2; ++k) { for (float x : t[k]) m[k] += x / 256; for (float x : t[k]) d[k] += (x - m[k]) * (x - m[k]) / 256; }
+        fprintf(f, "  measured %.3f ms +- %.3f, given %.3f ms +- %.3f:", m[0] * 1e3, sqrt(d[0]) * 1e3, m[1] * 1e3, sqrt(d[1]) * 1e3);
+        for (int i = 24; i > 0; --i) { const int k = (at - i + 256) % 256; fprintf(f, " %.1f>%.2f", t[0][k] * 1e3, t[1][k] * 1e3); } fprintf(f, "\n");
+    }
+    else if (c == "grass") { void GrassTell(FILE*); GrassTell(f); }
+    else if (c == "nopeople") { extern int g_noPeople; is >> g_noPeople; }
+    else if (c == "bugs") { void BugsTell(FILE*); BugsTell(f); }
+    else if (c == "ownerwait") { extern int g_ownerWait; is >> g_ownerWait; }
     else if (c == "guard") { void GuardCommand(FILE*, uint32_t, uint32_t); uint32_t size = 0, mb = 1000; is >> std::hex >> size >> std::dec >> mb; GuardCommand(f, size, mb); }      // guard <size, hexadecimal> [MB of address space]; guard: what was found
     else if (c == "refs") { void RefsCommand(FILE*, int); int d = -1; is >> d; RefsCommand(f, d); }       // refs [delay in microseconds]: who counts what the engine shares; refs: what was found
     else if (c == "sync") { void SyncCommand(FILE*, int, int); int on = -1, slow = -1; is >> on >> slow; if (!is && slow != -1) slow = -1; SyncCommand(f, on, slow); }      // sync [bits] [milliseconds]: threads that take turns, see sync.cpp

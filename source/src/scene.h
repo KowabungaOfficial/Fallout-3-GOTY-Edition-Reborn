@@ -5,7 +5,7 @@
 enum { ST_NONE = 0, ST_WORLD = 1, ST_HANDS = 2, ST_DONE = 3 };
 extern int g_stage;
 enum { MK_RIGID, MK_BONES, MK_BRANCH, MK_LEAF, MK_GRASS, MK_GRASSB, MK_GRASSE, MK_N, MK_NONE = -1 };      // how a shader places its points (motion.cpp)
-struct VsPlace { int16_t mvp = -1, bones = -1, fog = -1, kind = MK_RIGID; bool blend = false; };    // the registers of a vertex shader that place its mesh
+struct VsPlace { int16_t mvp = -1, bones = -1, fog = -1, kind = MK_RIGID; bool blend = false, person = false; };    // the registers of a vertex shader that place its mesh
 void SceneDepthMade(IDirect3DTexture9* t, UINT w, UINT h);     // the scene's depth buffer (INTZ), null: gone
 IDirect3DTexture9* SceneDepthTexture();
 bool SceneJitterNow(float* jx, float* jy);                     // the offset the cameras of this frame got
